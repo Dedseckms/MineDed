@@ -14,6 +14,7 @@ import { accentColor, displayNameOf } from "../../lib/socialProfile";
 import { useNavStore } from "../../stores/navStore";
 import { AttachmentGrid, isImage } from "./AttachmentPreview";
 import { ChatAvatar } from "./ChatAvatar";
+import { LinkedText } from "../../components/LinkedText";
 import { ReceivePack } from "./PackShare";
 import { clockLabel, dayLabel, type MessageGroup, segmentsOf } from "./chat";
 
@@ -302,7 +303,7 @@ function MessageContent({
   const { t } = useTranslation();
   const content: SocialContent = message.content;
   if (content.type === "text")
-    return <p className="whitespace-pre-wrap break-words">{content.text}</p>;
+    return <LinkedText text={content.text} />;
   if (content.type === "attachment") {
     // Images render as previews only; saving lives in the full-screen viewer.
     return (
@@ -328,7 +329,9 @@ function MessageContent({
           </div>
         )}
         {content.caption ? (
-          <p className="mt-1 whitespace-pre-wrap break-words">{content.caption}</p>
+          <div className="mt-1">
+            <LinkedText text={content.caption} />
+          </div>
         ) : null}
       </div>
     );

@@ -12,6 +12,7 @@ import {
   collapseText,
   dayLabel,
   previewOf,
+  splitLinks,
 } from "./chat";
 
 const ALEX: SocialUser = {
@@ -179,5 +180,59 @@ describe("chat timeline", () => {
     expect(previewOf({ ...text("d", ALEX, at(0, 10)), deleted: true })).toMatchObject({
       key: "social.deleted",
     });
+  });
+});
+
+describe("splitLinks", () => {
+  const links = (text: string) =>
+    splitLinks(text)
+      .filter((segment) => segment.kind === "link")
+      .map((segment) => (segment.kind === "link" ? segment.href : ""));
+
+  it("leaves plain text as a single run", () => {
+    expect(splitLinks("just words")).toEqual([
+      { kind: "text", key: "text-0", value: "just words" },
+    ]);
+    expect(splitLinks("")).toEqual([]);
+  });
+
+  it("splits text around a bare url", () => {
+    expect(splitLinks("look https://modrinth.com/mod/sodium now")).toMatchObject([
+      { kind: "text", value: "look " },
+      { kind: "link", href: "https://modrinth.com/mod/sodium" },
+      { kind: "text", value: " now" },
+    ]);
+  });
+
+  it("keeps sentence punctuation out of the link", () => {
+    expect(links("see https://example.com/a.")).toEqual(["https://example.com/a"]);
+    expect(links("(https://example.com/a)")).toEqual(["https://example.com/a"]);
+    expect(links("https://example.com/a?b=1&c=2, ok")).toEqual([
+      "https://example.com/a?b=1&c=2",
+    ]);
+  });
+
+  it("keeps a balanced bracket inside the link", () => {
+    expect(links("https://example.com/a_(b)")).toEqual([
+      "https://example.com/a_(b)",
+    ]);
+  });
+
+  it("gives www. links a https scheme but keeps them as written", () => {
+    expect(splitLinks("www.example.com")).toMatchObject([
+      { kind: "link", href: "https://www.example.com", value: "www.example.com" },
+    ]);
+  });
+
+  it("ignores schemes that must not reach the opener", () => {
+    expect(links("javascript://alert(1) file:///etc/passwd")).toEqual([]);
+    expect(links("example.com")).toEqual([]);
+  });
+
+  it("finds several links in one message", () => {
+    expect(links("https://a.example and https://b.example; done")).toEqual([
+      "https://a.example",
+      "https://b.example",
+    ]);
   });
 });

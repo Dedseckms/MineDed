@@ -1053,6 +1053,7 @@
     "moderateDelete": "Удалить как модератор",
     "deleteMessage": "Удалить сообщение",
     "reportMessage": "Пожаловаться на сообщение",
+    "openLink": "Открыть {{url}} в браузере",
     "roomInvite": "Приглашение в комнату {{code}}",
     "join": "Войти",
     "pack": "{{loader}} {{mc}} · {{mods}} модов",

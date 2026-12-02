@@ -31,10 +31,23 @@ export const commands = {
 	instanceLaunch: (id: InstanceId, opts: LaunchOpts, onEvent: Channel<TaskEvent>) => typedError<TaskId, AppError>(__TAURI_INVOKE("instance_launch", { id, opts, onEvent })),
 	instanceKill: (id: InstanceId) => typedError<null, AppError>(__TAURI_INVOKE("instance_kill", { id })),
 	instanceState: (id: InstanceId) => typedError<RunState, AppError>(__TAURI_INVOKE("instance_state", { id })),
+	/**  Uses the same local mod hashing as room admission; never reads files in the WebView. */
+	instanceSignature: (id: InstanceId) => typedError<InstanceSig, AppError>(__TAURI_INVOKE("instance_signature", { id })),
+	instanceBackups: (id: InstanceId) => typedError<BackupInfo[], AppError>(__TAURI_INVOKE("instance_backups", { id })),
+	instanceBackupCreate: (id: InstanceId, scope: BackupScope, onEvent: Channel<TaskEvent>) => typedError<TaskId, AppError>(__TAURI_INVOKE("instance_backup_create", { id, scope, onEvent })),
+	instanceBackupRestore: (id: InstanceId, backupId: string, onEvent: Channel<TaskEvent>) => typedError<TaskId, AppError>(__TAURI_INVOKE("instance_backup_restore", { id, backupId, onEvent })),
+	instanceDiagnose: (id: InstanceId) => typedError<CrashFinding[], AppError>(__TAURI_INVOKE("instance_diagnose", { id })),
+	instanceDiagnosticsExport: (id: InstanceId) => typedError<string, AppError>(__TAURI_INVOKE("instance_diagnostics_export", { id })),
 	systemInfo: () => typedError<SystemInfo, AppError>(__TAURI_INVOKE("system_info")),
 	ramRecommend: (id: InstanceId) => typedError<MemoryRecommendation, AppError>(__TAURI_INVOKE("ram_recommend", { id })),
+	systemStorageScan: () => typedError<StorageReport, AppError>(__TAURI_INVOKE("system_storage_scan")),
+	systemStorageClean: (scanId: string, categories: string[], onEvent: Channel<TaskEvent>) => typedError<TaskId, AppError>(__TAURI_INVOKE("system_storage_clean", { scanId, categories, onEvent })),
 	loaderVersions: (loader: LoaderKind, mc: string) => typedError<LoaderVersion[], AppError>(__TAURI_INVOKE("loader_versions", { loader, mc })),
 	contentSearch: (query: SearchQuery) => typedError<SearchPage, AppError>(__TAURI_INVOKE("content_search", { query })),
+	/**  Returns the installed file names whose versions are pinned. */
+	contentPins: (instance: InstanceId) => typedError<string[], AppError>(__TAURI_INVOKE("content_pins", { instance })),
+	/**  Sets a version pin on an existing managed content file. */
+	contentSetPinned: (instance: InstanceId, fileName: string, pinned: boolean) => typedError<null, AppError>(__TAURI_INVOKE("content_set_pinned", { instance, fileName, pinned })),
 	contentVersions: (source: ContentSourceKind, projectId: string, filter: ContentFilter) => typedError<ContentVersion[], AppError>(__TAURI_INVOKE("content_versions", { source, projectId, filter })),
 	contentResolve: (instance: InstanceId, picks: ContentVersionRef[]) => typedError<ResolvePlan, AppError>(__TAURI_INVOKE("content_resolve", { instance, picks })),
 	contentInstall: (instance: InstanceId, plan: ResolvePlan, onEvent: Channel<TaskEvent>) => typedError<TaskId, AppError>(__TAURI_INVOKE("content_install", { instance, plan, onEvent })),
@@ -80,6 +93,7 @@ export const commands = {
 	capeAdd: (source: string) => typedError<Cape, AppError>(__TAURI_INVOKE("cape_add", { source })),
 	capeSet: (account: AccountId, capeId: string | null) => typedError<null, AppError>(__TAURI_INVOKE("cape_set", { account, capeId })),
 	vpnState: () => typedError<VpnState, AppError>(__TAURI_INVOKE("vpn_state")),
+	vpnDiagnose: () => typedError<ConnectionReport, AppError>(__TAURI_INVOKE("vpn_diagnose")),
 	vpnSetSubscription: (urls: string[]) => typedError<null, AppError>(__TAURI_INVOKE("vpn_set_subscription", { urls })),
 	vpnImportSubscriptionFile: (path: string) => typedError<null, AppError>(__TAURI_INVOKE("vpn_import_subscription_file", { path })),
 	vpnRefresh: (onEvent: Channel<TaskEvent>) => typedError<TaskId, AppError>(__TAURI_INVOKE("vpn_refresh", { onEvent })),
@@ -268,6 +282,9 @@ export const commands = {
 	settingsSet: (settings: Settings) => typedError<null, AppError>(__TAURI_INVOKE("settings_set", { settings })),
 	tasksList: () => typedError<TaskSummary[], AppError>(__TAURI_INVOKE("tasks_list")),
 	taskCancel: (id: TaskId) => typedError<null, AppError>(__TAURI_INVOKE("task_cancel", { id })),
+	taskPause: (id: TaskId) => typedError<null, AppError>(__TAURI_INVOKE("task_pause", { id })),
+	taskResume: (id: TaskId) => typedError<null, AppError>(__TAURI_INVOKE("task_resume", { id })),
+	taskRemove: (id: TaskId) => typedError<null, AppError>(__TAURI_INVOKE("task_remove", { id })),
 	appVersion: () => __TAURI_INVOKE<string>("app_version"),
 	/**  Quits the app: stops the VPN, rooms and voice first, then exits. */
 	appQuit: () => __TAURI_INVOKE<void>("app_quit"),
@@ -405,6 +422,17 @@ export type AuditEntry = {
 	note: string | null,
 };
 
+export type BackupInfo = {
+	id: string,
+	createdAt: string,
+	scope: BackupScope,
+	files: number,
+	bytes: number,
+};
+
+/**  A separate snapshot of assembly files or saved worlds; scopes never overlap. */
+export type BackupScope = "assembly" | "worlds";
+
 export type Cape = {
 	id: string,
 	name: string,
@@ -430,6 +458,18 @@ export type Conflict = {
 	projectId: string,
 	withProjectId: string,
 	reason: string,
+};
+
+/**  Read-only engine/network checks with localized, non-sensitive explanations. */
+export type ConnectionCheck = {
+	id: string,
+	state: string,
+	messageKey: string,
+	latencyMs: number | null,
+};
+
+export type ConnectionReport = {
+	checks: ConnectionCheck[],
 };
 
 export type ContentFilter = {
@@ -466,6 +506,14 @@ export type ContentVersionRef = {
 	projectId: string,
 	/**  `None` = latest compatible. */
 	versionId: string | null,
+};
+
+/**  A deterministic local diagnosis, never an assertion based on remote telemetry. */
+export type CrashFinding = {
+	code: string,
+	titleKey: string,
+	descriptionKey: string,
+	actionKey: string | null,
 };
 
 export type Dependency = {
@@ -1086,6 +1134,19 @@ export type SocialUser = {
 
 export type SortBy = "relevance" | "downloads" | "updated" | "newest";
 
+export type StorageCategory = {
+	id: string,
+	bytes: number,
+	files: number,
+	cleanable: boolean,
+};
+
+/**  A cleanup plan identifies the scanned files; callers cannot supply paths. */
+export type StorageReport = {
+	scanId: string,
+	categories: StorageCategory[],
+};
+
 export type StorageTarget = 
 /**  A new, bigger disk attached to the VPS. */
 "newDisk" | 
@@ -1124,7 +1185,7 @@ export type TaskId = string;
 
 export type TaskKind = "javaInstall" | "instanceCreate" | "instanceRepair" | "instanceImport" | "instanceExport" | "launch" | "contentInstall" | "contentUpdate" | "presetApply" | "accountLogin" | "vpnUpdate" | "appUpdate" | "chatTransfer";
 
-export type TaskStatus = "running" | "succeeded" | "failed" | "cancelled";
+export type TaskStatus = "running" | "pausing" | "paused" | "cancelling" | "succeeded" | "failed" | "cancelled";
 
 /**  Row of the global task center (`tasks_list`, `tasks://changed`). */
 export type TaskSummary = {
@@ -1135,6 +1196,10 @@ export type TaskSummary = {
 	done: number,
 	total: number | null,
 	stage: string,
+	canPause?: boolean,
+	canCancel?: boolean,
+	/**  Monotonic control revision, including terminal completion, for delayed IPC responses. */
+	controlRevision?: number,
 };
 
 export type TasksChangedEvent = TaskSummary[];
