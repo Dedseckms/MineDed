@@ -231,7 +231,7 @@ impl Inner {
             downloader: self.dl.clone(),
             java,
         };
-        sink.check_cancelled()?;
+        sink.checkpoint().await?;
         let profile = installer.install(&ctx, &inst.mc, &version, sink).await?;
         Ok(Some(profile))
     }
@@ -368,9 +368,9 @@ impl Inner {
         let prepared = self
             .prepare_instance(&file, !opts.offline_fast, sink)
             .await?;
-        sink.check_cancelled()?;
+        sink.checkpoint().await?;
         let java = self.java_for(inst, Some(&prepared.profile), sink).await?;
-        sink.check_cancelled()?;
+        sink.checkpoint().await?;
 
         let auth = self.auth.launch_auth(opts.account).await?;
         let natives_dir = self.store.natives_dir(id);
@@ -416,7 +416,7 @@ impl Inner {
             plan.java.to_string_lossy(),
             redacted(&args, auth.access_token.expose())
         ));
-        sink.check_cancelled()?;
+        sink.checkpoint().await?;
 
         let mut cmd = command(&plan.java);
         cmd.args(&args)

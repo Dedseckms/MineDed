@@ -107,7 +107,7 @@ async fn fetch_stage(
     stage: &'static str,
     sink: &dyn ProgressSink,
 ) -> AppResult<()> {
-    sink.check_cancelled()?;
+    sink.checkpoint().await?;
     let reqs = if verify {
         reqs
     } else {

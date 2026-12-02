@@ -173,3 +173,163 @@ pub async fn instance_kill(state: State<'_, AppState>, id: InstanceId) -> AppRes
 pub async fn instance_state(state: State<'_, AppState>, id: InstanceId) -> AppResult<RunState> {
     Ok(state.launcher.state(id))
 }
+
+/// Refuses maintenance while another task or any game may modify managed files.
+pub(crate) async fn maintenance_idle(state: &AppState) -> AppResult<()> {
+    if state.tasks.list().iter().any(|task| {
+        !matches!(
+            task.status,
+            lc_types::task::TaskStatus::Succeeded
+                | lc_types::task::TaskStatus::Failed
+                | lc_types::task::TaskStatus::Cancelled
+        )
+    }) {
+        return Err(AppError::new(
+            ErrorCode::Conflict,
+            "maintenance requires idle tasks",
+        ));
+    }
+    for instance in state.instances.list().await? {
+        if matches!(
+            state.launcher.state(instance.id),
+            RunState::Running | RunState::Preparing
+        ) {
+            return Err(AppError::new(
+                ErrorCode::Conflict,
+                "maintenance requires stopped games",
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn instance_backups(
+    state: State<'_, AppState>,
+    id: InstanceId,
+) -> AppResult<Vec<lc_types::maintenance::BackupInfo>> {
+    state.instances.get(id).await?;
+    let paths = state.paths.clone();
+    tokio::task::spawn_blocking(move || lc_core::maintenance::backup_list(&paths, id))
+        .await
+        .map_err(|_| AppError::internal("backup listing worker failed"))?
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn instance_backup_create(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: InstanceId,
+    scope: lc_types::maintenance::BackupScope,
+    on_event: Channel<TaskEvent>,
+) -> AppResult<TaskId> {
+    state.instances.get(id).await?;
+    maintenance_idle(&state).await?;
+    let paths = state.paths.clone();
+    let launcher = state.launcher.clone();
+    let registry = state.tasks.clone();
+    Ok(spawn_task(
+        &app,
+        &state.tasks,
+        TaskKind::InstanceExport,
+        "tasks.backupCreate",
+        on_event,
+        move |sink| async move {
+            use lc_runtime::ProgressSink;
+            sink.checkpoint().await?;
+            maintenance_worker_idle(&registry, &*launcher, id, sink.task_id())?;
+            let worker_sink = sink.clone();
+            tokio::task::spawn_blocking(move || {
+                lc_core::maintenance::backup_create(&paths, id, scope, &*worker_sink).map(|_| ())
+            })
+            .await
+            .map_err(|_| AppError::internal("backup worker failed"))??;
+            sink.checkpoint().await
+        },
+    ))
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn instance_backup_restore(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: InstanceId,
+    backup_id: String,
+    on_event: Channel<TaskEvent>,
+) -> AppResult<TaskId> {
+    state.instances.get(id).await?;
+    maintenance_idle(&state).await?;
+    let paths = state.paths.clone();
+    let launcher = state.launcher.clone();
+    let registry = state.tasks.clone();
+    Ok(spawn_task(
+        &app,
+        &state.tasks,
+        TaskKind::InstanceRepair,
+        "tasks.backupRestore",
+        on_event,
+        move |sink| async move {
+            use lc_runtime::ProgressSink;
+            sink.checkpoint().await?;
+            maintenance_worker_idle(&registry, &*launcher, id, sink.task_id())?;
+            tokio::task::spawn_blocking(move || {
+                lc_core::maintenance::backup_restore(&paths, id, &backup_id, &*sink)
+            })
+            .await
+            .map_err(|_| AppError::internal("restore worker failed"))?
+        },
+    ))
+}
+
+fn maintenance_worker_idle(
+    registry: &crate::tasks::TaskRegistry,
+    launcher: &dyn lc_core::GameLauncher,
+    id: InstanceId,
+    task_id: TaskId,
+) -> AppResult<()> {
+    if registry.list().iter().any(|task| {
+        task.id != task_id
+            && !matches!(
+                task.status,
+                lc_types::task::TaskStatus::Succeeded
+                    | lc_types::task::TaskStatus::Failed
+                    | lc_types::task::TaskStatus::Cancelled
+            )
+    }) || matches!(launcher.state(id), RunState::Running | RunState::Preparing)
+    {
+        return Err(AppError::new(
+            ErrorCode::Conflict,
+            "maintenance requires idle tasks and stopped game",
+        ));
+    }
+    Ok(())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn instance_diagnose(
+    state: State<'_, AppState>,
+    id: InstanceId,
+) -> AppResult<Vec<lc_types::maintenance::CrashFinding>> {
+    state.instances.get(id).await?;
+    let paths = state.paths.clone();
+    tokio::task::spawn_blocking(move || lc_core::maintenance::diagnose(&paths, id))
+        .await
+        .map_err(|_| AppError::internal("diagnostic worker failed"))?
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn instance_diagnostics_export(
+    state: State<'_, AppState>,
+    id: InstanceId,
+) -> AppResult<String> {
+    state.instances.get(id).await?;
+    let paths = state.paths.clone();
+    tokio::task::spawn_blocking(move || lc_core::maintenance::diagnostics_export(&paths, id))
+        .await
+        .map_err(|_| AppError::internal("diagnostic export worker failed"))?
+}
