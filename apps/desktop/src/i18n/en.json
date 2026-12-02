@@ -286,13 +286,25 @@
     "chatSendFile": "Sending chat file",
     "chatSaveFile": "Saving chat file",
     "chatAvatar": "Uploading avatar",
-    "chatTransfer": "Chat file"
+    "chatTransfer": "Chat file",
+    "pause": "Pause",
+    "resume": "Resume",
+    "remove": "Remove task",
+    "removeActiveTitle": "Stop and remove this task?",
+    "removeActiveHint": "The task will be cancelled. Its entry disappears only after temporary-file cleanup finishes. Keep the launcher open while it stops.",
+    "stopAndRemove": "Stop and remove",
+    "backupCreate": "Creating a backup",
+    "backupRestore": "Restoring a backup",
+    "storageClean": "Cleaning old files"
   },
   "taskStatus": {
     "running": "Running",
     "succeeded": "Done",
     "failed": "Failed",
-    "cancelled": "Cancelled"
+    "cancelled": "Cancelled",
+    "pausing": "Pausing after the current stage",
+    "paused": "Paused",
+    "cancelling": "Stopping and cleaning up"
   },
   "stages": {
     "packDownload": "Downloading modpack",
@@ -1311,5 +1323,145 @@
   "chat": {
     "upload": "Uploading file",
     "download": "Downloading file"
+  },
+  "backups": {
+    "button": "Backups",
+    "title": "Backups · {{name}}",
+    "hint": "Assembly files and worlds have separate backups. Close this instance’s game before creating or restoring a backup.",
+    "scopeLabel": "Backup type",
+    "assembly": "Assembly",
+    "worlds": "Worlds",
+    "assemblyHint": "Mods and instance settings. World saves are not included in this backup.",
+    "worldsHint": "World saves only. Mod versions and instance settings are not replaced.",
+    "create": "Create backup",
+    "createTitle": "Create a backup?",
+    "createHint": "Files of the selected type will be copied. Originals stay in place. The backup needs additional disk space.",
+    "empty": "There are no backups of this type yet.",
+    "size": "Files: {{files}} · {{mb}} MB",
+    "restore": "Restore",
+    "restoreTitle": "Restore the selected backup?",
+    "restoreHint": "Current files in “{{scope}}” will be replaced. The other data type is untouched. Changes made after the backup date may be lost. Create a fresh separate backup first if you need to keep them.",
+    "restored": "Restore completed"
+  },
+  "storage": {
+    "title": "Storage",
+    "hint": "Review launcher directory sizes and choose old files to clean. Scanning does not delete data.",
+    "scan": "Scan storage",
+    "other": "Other files",
+    "megabytes": "{{value}} MB",
+    "files": "Files: {{count}}",
+    "protected": "Excluded from cleanup",
+    "worldsSafe": "Worlds, instances, backups, Java and shared resources are preserved. Only eligible old cache and log files are cleaned.",
+    "review": "Review cleanup · categories {{size}}",
+    "rescan": "This plan has been used. Scan again for current data.",
+    "confirmTitle": "Clean old files?",
+    "confirmHint": "Selected categories: {{names}}. Their total size is {{size}}; actual freed space may be smaller. Only eligible old files rechecked before deletion will be removed. Current downloads, worlds and backups are preserved.",
+    "clean": "Clean old files",
+    "categories": {
+      "instances": "Instances and worlds",
+      "assets": "Minecraft assets",
+      "libraries": "Shared libraries",
+      "java": "Java",
+      "backups": "Backups",
+      "cache": "Cache",
+      "logs": "Logs"
+    }
+  },
+  "diagnostics": {
+    "title": "Launch diagnostics",
+    "hint": "Check this instance’s latest local logs. Findings use known patterns and may need further investigation.",
+    "run": "Check failure cause",
+    "export": "Prepare report",
+    "copyUnavailable": "Clipboard access is unavailable. Select and copy the report text manually.",
+    "noFindings": "No known cause was found. Review the log or prepare a report for investigation.",
+    "finding": "An error pattern was found",
+    "findingHint": "Details are in this instance’s log.",
+    "actionHint": "Check the instance settings and launch log.",
+    "redacted": "Review the report before sharing. The launcher removes known tokens, network addresses and personal paths, but arbitrary mod output may contain additional data.",
+    "report": "Prepared report",
+    "findings": {
+      "java": {
+        "title": "Java version may be incompatible",
+        "description": "The log contains a sign of Java incompatibility with this Minecraft version or its mods.",
+        "action": "Check the selected Java in instance settings and the game version’s requirements."
+      },
+      "oom": {
+        "title": "The game may have run out of memory",
+        "description": "The log contains a memory-allocation error. The Java limit or low free system memory may be responsible.",
+        "action": "Close unnecessary programs and review instance memory settings. Do not allocate all computer memory to the game."
+      },
+      "dependency": {
+        "title": "A dependency may be missing or incompatible",
+        "description": "The log points to a mod dependency problem. Installed files and their versions need checking.",
+        "action": "Open instance content and check dependencies. Back up the assembly before changing mods."
+      },
+      "loader": {
+        "title": "The loader or mods may be incompatible",
+        "description": "A mod-loading error was found. Minecraft, loader and mod versions may not match.",
+        "action": "Compare the Minecraft, loader and mod versions in this instance."
+      }
+    }
+  },
+  "connectionDiagnostics": {
+    "title": "Connection diagnostics",
+    "hint": "Checks only read state. They do not change routes, hotspot, firewall or system settings.",
+    "run": "Check connection",
+    "other": "Additional check",
+    "latency": "{{ms}} ms",
+    "unavailable": "No detailed result is available for this stage.",
+    "states": {
+      "ok": "OK",
+      "warning": "Needs attention",
+      "failed": "Failed",
+      "skipped": "Skipped"
+    },
+    "labels": {
+      "engine": "Core process",
+      "controller": "Core controller",
+      "selectedNode": "Selected node",
+      "dns": "Node address resolution",
+      "nodeDelay": "Request through selected node",
+      "tun": "TUN mode",
+      "apps": "Selected applications",
+      "sharing": "Internet-sharing compatibility"
+    },
+    "engine": {
+      "ok": "The core process is running.",
+      "skipped": "The core is not running. Enable a connection first."
+    },
+    "controller": {
+      "ok": "The local core controller responds.",
+      "failed": "The local controller did not respond in time. Review the log and restart the connection.",
+      "skipped": "No running core is available for the controller check."
+    },
+    "selectedNode": {
+      "ok": "A node is selected and present in the current list.",
+      "warning": "No valid node is selected. Refresh the list and choose a node."
+    },
+    "dns": {
+      "ok": "The node address resolved successfully.",
+      "failed": "The node address could not be resolved in time. Check DNS and network availability.",
+      "skipped": "A running connection and selected node are required for this check."
+    },
+    "nodeDelay": {
+      "ok": "The test request through the selected node succeeded. This does not prove that every application works.",
+      "failed": "The test request through the selected node failed. Other checks may help identify the cause.",
+      "skipped": "A request through the node cannot be made right now."
+    },
+    "tun": {
+      "ok": "The core reports TUN enabled. Capturing every application’s traffic has not been separately verified.",
+      "failed": "TUN is required for the selected mode, but the core did not confirm it is enabled.",
+      "warning": "The TUN state could not be fully confirmed.",
+      "skipped": "This mode does not use TUN, or the core is not running."
+    },
+    "apps": {
+      "ok": "The selected application list is populated. Verify actual traffic in those applications.",
+      "warning": "The application list is empty, invalid, or an executable path no longer exists.",
+      "skipped": "Selected-application mode is not enabled."
+    },
+    "sharing": {
+      "warning": "TUN compatibility with Windows hotspot or connection sharing is not verified here. A successful latency test does not confirm it. Sharing settings are not changed.",
+      "skipped": "No separate connection-sharing check is performed for this system."
+    }
   }
 }
