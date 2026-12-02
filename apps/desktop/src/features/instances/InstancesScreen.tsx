@@ -22,6 +22,7 @@ import { CreateInstanceDialog } from "./CreateInstanceDialog";
 import { ImportDialog } from "./ImportDialog";
 import { InstanceSettingsDialog } from "./InstanceSettingsDialog";
 import { ModpackCatalog } from "./ModpackCatalog";
+import { BackupsDialog } from "./BackupsDialog";
 
 function GameDirRow({ id }: { id: string }) {
   const { t } = useTranslation();
@@ -57,11 +58,13 @@ function InstanceCard({
   onSettings,
   onClone,
   onDelete,
+  onBackup,
 }: {
   instance: Instance;
   onSettings: () => void;
   onClone: () => void;
   onDelete: () => void;
+  onBackup: () => void;
 }) {
   const { t, i18n } = useTranslation();
   const go = useNavStore((s) => s.go);
@@ -123,6 +126,9 @@ function InstanceCard({
         <Button size="sm" variant="ghost" icon={<Icon name="copy" />} onClick={onClone}>
           {t("instances.clone")}
         </Button>
+        <Button size="sm" variant="ghost" icon={<Icon name="shield" />} disabled={isActive(state)} onClick={onBackup}>
+          {t("backups.button")}
+        </Button>
         <Button
           size="sm"
           variant="ghost"
@@ -168,6 +174,7 @@ function InstanceLibrary() {
   const [editing, setEditing] = useState<Instance | null>(null);
   const [cloning, setCloning] = useState<Instance | null>(null);
   const [deleting, setDeleting] = useState<Instance | null>(null);
+  const [backupInstance, setBackupInstance] = useState<Instance | null>(null);
   const tab = useNavStore((s) => s.libraryTab);
   const setTab = useNavStore((s) => s.setLibraryTab);
   const pending = useTaskStore(
@@ -232,6 +239,7 @@ function InstanceLibrary() {
               instance={inst}
               onSettings={() => setEditing(inst)}
               onClone={() => setCloning(inst)}
+              onBackup={() => setBackupInstance(inst)}
               onDelete={() => {
                 del.reset();
                 setDeleting(inst);
@@ -242,6 +250,7 @@ function InstanceLibrary() {
       )}
 
       <CreateInstanceDialog open={creating} onClose={() => setCreating(false)} />
+      <BackupsDialog instance={backupInstance} onClose={() => setBackupInstance(null)} />
       <ImportDialog open={importing} onClose={() => setImporting(false)} />
       <InstanceSettingsDialog instance={editingFresh} onClose={() => setEditing(null)} />
       <CloneInstanceDialog source={cloning} onClose={() => setCloning(null)} />

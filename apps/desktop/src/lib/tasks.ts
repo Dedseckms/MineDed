@@ -28,6 +28,8 @@ export interface TaskView {
   log: string[];
   /** `true` when this window owns the task's channel (fresher than summaries). */
   live: boolean;
+  canPause?: boolean;
+  canCancel?: boolean;
 }
 
 function blank(id: string): TaskView {
@@ -82,13 +84,13 @@ export function applyTaskEvent(prev: TaskView | undefined, ev: TaskEvent): TaskV
  */
 export function mergeSummary(prev: TaskView | undefined, s: TaskSummary): TaskView {
   const base = prev ?? { ...blank(s.id), live: false };
-  const next: TaskView = { ...base, kind: s.kind, titleKey: s.titleKey || base.titleKey };
+  const next: TaskView = { ...base, kind: s.kind, titleKey: s.titleKey || base.titleKey, canPause: s.canPause ?? true, canCancel: s.canCancel ?? true };
   if (isTaskTerminal(base.status)) return next; // already final locally
   if (isTaskTerminal(s.status)) {
     return { ...next, status: s.status, done: s.done, total: s.total, speedBps: null };
   }
-  if (base.live) return next;
-  return { ...next, done: s.done, total: s.total, stage: s.stage };
+  if (base.live) return { ...next, status: s.status };
+  return { ...next, status: s.status, done: s.done, total: s.total, stage: s.stage };
 }
 
 /** Progress in 0..1, or `null` when the total is unknown (indeterminate bar). */

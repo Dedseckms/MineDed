@@ -1,4 +1,5 @@
 import { isTaskActive } from "../../lib/tasks";
+import { CrashDiagnostics } from "./CrashDiagnostics";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
@@ -219,6 +220,7 @@ export function PlayScreen() {
       </section>
 
       <GameLog id={instance.id} />
+      <CrashDiagnostics key={instance.id} id={instance.id} />
     </div>
   );
 }

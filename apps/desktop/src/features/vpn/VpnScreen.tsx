@@ -35,6 +35,7 @@ import { TaskProgress } from "../tasks/TaskProgress";
 import { AppsSection } from "./AppsSection";
 import { MinededCard } from "./MinededCard";
 import { SourceControl } from "./SourceControl";
+import { ConnectionDiagnostics } from "./ConnectionDiagnostics";
 
 const NODE_ROW = 52;
 const NODE_VIEWPORT = 416;
@@ -352,6 +353,7 @@ export function VpnScreen() {
         <StatusSection state={state.data} hasNodes={(nodes.data?.length ?? 0) > 0} />
       )}
       <AppsSection />
+      <ConnectionDiagnostics />
     </div>
   );
 }
