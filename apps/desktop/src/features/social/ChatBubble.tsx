@@ -1,4 +1,5 @@
-﻿import { useTranslation } from "react-i18next";
+﻿import { useState } from "react";
+import { useTranslation } from "react-i18next";
 
 import type {
   SocialAttachment,
@@ -145,7 +146,7 @@ function MessageBubble({
       <div className="flex items-end gap-2">
         <div className="min-w-0">
           {message.deleted ? (
-            <p className="italic opacity-70">{t("social.deleted")}</p>
+            <p className="selectable italic opacity-70">{t("social.deleted")}</p>
           ) : (
             <MessageContent message={message} save={actions.onSave} />
           )}
@@ -209,7 +210,16 @@ function BubbleMeta({
   );
 }
 
-type ActionKind = "delete" | "report" | "moderateDelete";
+type ActionKind = "delete" | "report" | "moderateDelete" | "copy";
+
+/** Plain text of a message, or null when there is nothing worth copying. */
+function copyTextOf(message: SocialMessage): string | null {
+  const content = message.content;
+  if (content.type === "text") return content.text;
+  if (content.type === "attachment") return content.caption || content.attachment.fileName;
+  if (content.type === "roomInvite") return content.link;
+  return content.name;
+}
 
 /**
  * Hover/focus pill pinned to the bubble's outer edge, outside the text flow:
@@ -226,26 +236,40 @@ function MessageActions({
   actions: ChatMessageActions;
 }) {
   const { t } = useTranslation();
+  const [copied, setCopied] = useState(false);
   if (message.deleted) return null;
   const ownMessage = message.author.uuid === actions.selfUuid;
   const primary: ActionKind = ownMessage ? "delete" : "report";
   const canModerate = actions.canModerate && message.channel === "global";
-  // At most two icon buttons: a moderator's "delete as moderator" is the second.
-  const pinned: ActionKind[] = canModerate ? [primary, "moderateDelete"] : [primary];
+  // Copy first so the quietest action is also the easiest to reach; a
+  // moderator's "delete as moderator" is the third.
+  const pinned: ActionKind[] = canModerate
+    ? ["copy", primary, "moderateDelete"]
+    : ["copy", primary];
   const run = (kind: ActionKind) => {
     if (kind === "delete") actions.onDelete(message);
     else if (kind === "report") actions.onReport(message);
-    else actions.onModerateDelete(message);
+    else if (kind === "moderateDelete") actions.onModerateDelete(message);
+    else {
+      const text = copyTextOf(message);
+      if (text === null) return;
+      void navigator.clipboard
+        ?.writeText(text)
+        .then(() => setCopied(true))
+        .catch(() => setCopied(false));
+    }
   };
   const label: Record<ActionKind, string> = {
     delete: t("social.deleteMessage"),
     report: t("social.reportMessage"),
     moderateDelete: t("social.moderateDelete"),
+    copy: t(copied ? "social.messageCopied" : "social.copyMessage"),
   };
   const icon: Record<ActionKind, IconName> = {
     delete: "trash",
     report: "flag",
     moderateDelete: "shield",
+    copy: copied ? "check" : "copy",
   };
   return (
     <div

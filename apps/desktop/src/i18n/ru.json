@@ -1052,6 +1052,8 @@
     "report": "Пожаловаться",
     "moderateDelete": "Удалить как модератор",
     "deleteMessage": "Удалить сообщение",
+    "messageCopied": "Сообщение скопировано",
+    "copyMessage": "Копировать сообщение",
     "reportMessage": "Пожаловаться на сообщение",
     "openLink": "Открыть {{url}} в браузере",
     "roomInvite": "Приглашение в комнату {{code}}",

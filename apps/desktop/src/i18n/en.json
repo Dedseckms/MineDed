@@ -1044,6 +1044,8 @@
     "report": "Report",
     "moderateDelete": "Remove as moderator",
     "deleteMessage": "Delete message",
+    "messageCopied": "Message copied",
+    "copyMessage": "Copy message",
     "reportMessage": "Report message",
     "openLink": "Open {{url}} in the browser",
     "roomInvite": "Invitation to room {{code}}",

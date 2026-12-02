@@ -35,3 +35,16 @@ describe("LinkedText", () => {
     expect(openUrl).toHaveBeenCalledWith("https://www.example.com");
   });
 });
+
+describe("selection", () => {
+  it("marks message text as selectable in both plain and linked bodies", () => {
+    // body has user-select: none, so chat text opts back in via .selectable.
+    const { container, unmount } = render(<LinkedText text="plain words" />);
+    expect(container.firstElementChild?.classList.contains("selectable")).toBe(true);
+    unmount();
+    const second = render(<LinkedText text="see https://example.com" />);
+    // Plain runs are spans, links are buttons; both must stay selectable.
+    for (const node of second.container.querySelectorAll("p span, p button"))
+      expect(node.classList.contains("selectable")).toBe(true);
+  });
+});

@@ -12,7 +12,8 @@ export function LinkedText({ text }: { text: string }) {
   const { t } = useTranslation();
   const segments = splitLinks(text);
   // No link: render the original string so plain messages stay untouched.
-  if (segments.every((segment) => segment.kind === "text")) return <>{text}</>;
+  if (segments.every((segment) => segment.kind === "text"))
+    return <span className="selectable">{text}</span>;
   return (
     <>
       {segments.map((segment) =>
@@ -24,7 +25,7 @@ export function LinkedText({ text }: { text: string }) {
             type="button"
             title={segment.href}
             aria-label={t("social.openLink", { url: segment.value })}
-            className="inline cursor-pointer break-all text-left underline underline-offset-2 hover:opacity-80"
+            className="selectable inline cursor-pointer break-all text-left underline underline-offset-2 hover:opacity-80"
             onClick={() => void openExternal(segment.href)}
           >
             {segment.value}
