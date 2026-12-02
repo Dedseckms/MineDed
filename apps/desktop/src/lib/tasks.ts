@@ -31,6 +31,8 @@ export interface TaskView {
   canPause?: boolean;
   canCancel?: boolean;
   controlRevision?: number;
+  /** A terminal summary can arrive before the channel delivers its detailed error. */
+  receivedFinished?: boolean;
 }
 
 function blank(id: string): TaskView {
@@ -58,7 +60,7 @@ export function statusFromError(error: AppError | null): TaskStatus {
 /** Applies one channel event. Events after `finished` are ignored. */
 export function applyTaskEvent(prev: TaskView | undefined, ev: TaskEvent): TaskView {
   const base = prev ?? blank(ev.id);
-  if (isTaskTerminal(base.status)) return base;
+  if (isTaskTerminal(base.status) && (ev.type !== "finished" || base.receivedFinished)) return base;
   switch (ev.type) {
     case "started":
       return { ...base, kind: ev.kind, titleKey: ev.titleKey, status: prev ? base.status : "running", live: true };
@@ -81,7 +83,8 @@ export function applyTaskEvent(prev: TaskView | undefined, ev: TaskEvent): TaskV
         status: statusFromError(ev.error),
         error: ev.error,
         speedBps: null,
-        controlRevision: (base.controlRevision ?? 0) + 1,
+        controlRevision: (base.controlRevision ?? 0) + (isTaskTerminal(base.status) ? 0 : 1),
+        receivedFinished: true,
       };
   }
 }

@@ -160,6 +160,16 @@ describe("mergeSummary", () => {
     expect(merged.stage).toBe("stages.client");
   });
 
+  it("keeps the first channel error when a terminal summary arrived before Finished", () => {
+    const terminal = mergeSummary(undefined, summary({ status: "failed", controlRevision: 3 }));
+    const error = { code: "network" as const, message: "download failed", details: null };
+    const finished = applyTaskEvent(terminal, { type: "finished", id: "a", error });
+    expect(finished.error).toEqual(error);
+    expect(finished.controlRevision).toBe(3);
+    expect(finished.status).toBe("failed");
+    expect(applyTaskEvent(finished, { type: "finished", id: "a", error: null })).toBe(finished);
+  });
+
   it("terminal summary wins over running local state", () => {
     const live = run([{ type: "progress", id: "a", done: 8, total: 10, stage: "s", speedBps: 1 }]);
     expect(mergeSummary(live, summary({ status: "failed" })).status).toBe("failed");
