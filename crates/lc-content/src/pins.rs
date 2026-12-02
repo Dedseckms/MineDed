@@ -10,6 +10,9 @@ use crate::index::base_name;
 use crate::util::{check_file_name, ensure_no_links, io_err};
 
 const MAX_BYTES: u64 = 256 * 1024;
+// Atomic replacement protects readers; serialize the whole read-modify-write
+// transaction as separate IPC calls may update different pins concurrently.
+static PIN_WRITES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// Reads validated pinned file names. Invalid or oversized metadata fails closed.
 pub async fn list(paths: &Paths, instance: InstanceId) -> AppResult<Vec<String>> {
@@ -56,6 +59,7 @@ pub async fn set(
             AppError::new(ErrorCode::NotFound, "content file not found").detail("file", file_name)
         );
     }
+    let _write = PIN_WRITES.lock().await;
     let mut names: BTreeSet<String> = list(paths, instance).await?.into_iter().collect();
     if pinned {
         names.insert(file_name.to_owned());
@@ -211,6 +215,52 @@ mod tests {
         set(&paths, id, "old.jar", false, &files).await.unwrap();
         assert!(list(&paths, id).await.unwrap().is_empty());
         assert_eq!(std::fs::read(world).unwrap(), b"world");
+    }
+
+    #[test]
+    fn concurrent_pin_requests_keep_every_successful_change() {
+        use std::sync::{Arc, Barrier};
+
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::new(dir.path());
+        let id = InstanceId::new();
+        std::fs::create_dir_all(paths.instance(id)).unwrap();
+        let files: Vec<_> = (0..8)
+            .map(|index| InstalledContent {
+                file_name: format!("mod-{index}.jar"),
+                ..installed()
+            })
+            .collect();
+        let start = Arc::new(Barrier::new(files.len()));
+        let writers: Vec<_> = files
+            .iter()
+            .map(|file| {
+                let paths = paths.clone();
+                let files = files.clone();
+                let name = file.file_name.clone();
+                let start = start.clone();
+                std::thread::spawn(move || {
+                    let runtime = tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()
+                        .unwrap();
+                    start.wait();
+                    runtime
+                        .block_on(set(&paths, id, &name, true, &files))
+                        .unwrap();
+                })
+            })
+            .collect();
+        for writer in writers {
+            writer.join().unwrap();
+        }
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let pinned = runtime.block_on(list(&paths, id)).unwrap();
+        let expected: Vec<_> = files.into_iter().map(|file| file.file_name).collect();
+        assert_eq!(pinned, expected);
     }
 
     #[tokio::test]
