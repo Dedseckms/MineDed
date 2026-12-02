@@ -378,7 +378,7 @@ impl MihomoVpn {
     ) -> AppResult<Vec<ProxyMap>> {
         let mut last = None;
         for (i, raw) in urls.iter().enumerate() {
-            sink.check_cancelled()?;
+            sink.checkpoint().await?;
             let Ok(url) = Url::parse(raw) else { continue };
             let mut got = None;
             // Direct first with a short timeout (a blocked host must not
@@ -1144,7 +1144,7 @@ impl VpnController for MihomoVpn {
             AppError::new(ErrorCode::InvalidInput, "no VPN subscription configured")
         })?;
         let proxies = self.fetch_source(source, sink).await?;
-        sink.check_cancelled()?;
+        sink.checkpoint().await?;
         self.install_proxies(source, proxies).await?;
         // Pre-fetch the sidecar so enabling the VPN later is instant.
         binary::ensure(

@@ -239,7 +239,7 @@ pub(crate) async fn fetch_verified(
     // One source at a time: a mirror serving a wrong file must not stop the
     // next one from being tried (the downloader can't verify SHA-256).
     for (i, url) in urls.into_iter().enumerate() {
-        sink.check_cancelled()?;
+        sink.checkpoint().await?;
         let _ = tokio::fs::remove_file(&archive).await;
         sink.progress(0, Some(asset.size), "vpn.download");
         let fetched = downloader

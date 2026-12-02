@@ -17,9 +17,9 @@ use axum::Router;
 use lc_http::{
     DownloadReq, Downloader, DownloaderConfig, HttpDownloader, ResourceKind, SystemProxyMode,
 };
-use lc_runtime::{CancelToken, ProgressSink};
+use lc_runtime::{CancelToken, ProgressSink, TaskControl};
 use lc_types::settings::{ProxyCfg, ProxyKind};
-use lc_types::task::TaskEvent;
+use lc_types::task::{TaskEvent, TaskStatus};
 use lc_types::{ErrorCode, TaskId};
 use sha1::{Digest, Sha1};
 use url::Url;
@@ -227,6 +227,256 @@ impl ProgressSink for RecSink {
     fn cancel_token(&self) -> &CancelToken {
         &self.cancel
     }
+}
+
+struct ControlledSink {
+    rec: Arc<RecSink>,
+    control: TaskControl,
+    states: Arc<Mutex<Vec<TaskStatus>>>,
+}
+
+impl ControlledSink {
+    fn new() -> Arc<Self> {
+        let rec = RecSink::new();
+        let states = Arc::new(Mutex::new(Vec::new()));
+        let updates = states.clone();
+        let control = TaskControl::new(
+            rec.cancel.clone(),
+            true,
+            true,
+            Arc::new(move |snapshot| updates.lock().unwrap().push(snapshot.status)),
+        );
+        Arc::new(Self {
+            rec,
+            control,
+            states,
+        })
+    }
+
+    fn paused(&self) -> bool {
+        self.states.lock().unwrap().last() == Some(&TaskStatus::Paused)
+    }
+}
+
+impl ProgressSink for ControlledSink {
+    fn task_id(&self) -> TaskId {
+        self.rec.task_id()
+    }
+    fn emit(&self, event: TaskEvent) {
+        self.rec.emit(event);
+    }
+    fn cancel_token(&self) -> &CancelToken {
+        self.rec.cancel_token()
+    }
+    fn task_control(&self) -> Option<TaskControl> {
+        Some(self.control.clone())
+    }
+}
+
+async fn wait_until(mut condition: impl FnMut() -> bool) {
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while !condition() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("condition must become true");
+}
+
+#[tokio::test]
+async fn parallel_pause_is_acknowledged_only_after_all_workers_finish() {
+    use axum::extract::Path as AxumPath;
+    use tokio::sync::Semaphore;
+    let started = Arc::new(Semaphore::new(0));
+    let fast = Arc::new(Semaphore::new(0));
+    let slow = Arc::new(Semaphore::new(0));
+    let handler_started = started.clone();
+    let handler_fast = fast.clone();
+    let handler_slow = slow.clone();
+    let app = Router::new().route(
+        "/batch/{name}",
+        get(move |AxumPath(name): AxumPath<String>| {
+            let (started, fast, slow) = (
+                handler_started.clone(),
+                handler_fast.clone(),
+                handler_slow.clone(),
+            );
+            async move {
+                started.add_permits(1);
+                match name.as_str() {
+                    "fast" => fast.acquire().await.unwrap().forget(),
+                    "slow" => slow.acquire().await.unwrap().forget(),
+                    _ => {}
+                }
+                b"complete".to_vec()
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let tmp = TempDir::new("batch-pause");
+    let fast_path = tmp.path().join("fast");
+    let slow_path = tmp.path().join("slow");
+    let third_path = tmp.path().join("third");
+    let requests = ["fast", "slow", "third"]
+        .iter()
+        .map(|name| {
+            req(
+                vec![url(addr, &format!("/batch/{name}"))],
+                b"complete",
+                tmp.path().join(name),
+            )
+        })
+        .collect();
+    let sink = ControlledSink::new();
+    let worker_sink = sink.clone();
+    let downloader = HttpDownloader::new(DownloaderConfig {
+        max_parallel: 2,
+        max_per_host: 2,
+        system_proxy: SystemProxyMode::Off,
+        ..DownloaderConfig::default()
+    })
+    .unwrap();
+    let task = tokio::spawn(async move { downloader.fetch_many(requests, &*worker_sink).await });
+    tokio::time::timeout(Duration::from_secs(3), started.acquire_many(2))
+        .await
+        .unwrap()
+        .unwrap()
+        .forget();
+    sink.control.pause().unwrap();
+    fast.add_permits(1);
+    wait_until(|| fast_path.exists()).await;
+    assert!(
+        !sink.paused(),
+        "a finished worker must not pause its active sibling"
+    );
+    assert!(!task.is_finished());
+    slow.add_permits(1);
+    wait_until(|| sink.paused()).await;
+    assert!(
+        slow_path.exists(),
+        "pause must wait for worker flush and rename"
+    );
+    assert!(!third_path.exists());
+    assert_eq!(
+        started.available_permits(),
+        0,
+        "next batch must not start while paused"
+    );
+    sink.control.resume().unwrap();
+    tokio::time::timeout(Duration::from_secs(3), task)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(std::fs::read(third_path).unwrap(), b"complete");
+    server.abort();
+}
+
+#[tokio::test]
+async fn parallel_failure_drains_siblings_before_returning() {
+    let (server, addr) = start(8192).await;
+    let tmp = TempDir::new("batch-failure");
+    let completed = tmp.path().join("completed");
+    let result = downloader()
+        .fetch_many(
+            vec![
+                req(
+                    vec![url(addr, "/404/missing")],
+                    &server.data,
+                    tmp.path().join("missing"),
+                ),
+                req(
+                    vec![url(addr, "/conc/completed")],
+                    &server.data,
+                    completed.clone(),
+                ),
+            ],
+            &*RecSink::new(),
+        )
+        .await;
+    assert!(result.is_err());
+    assert_eq!(
+        std::fs::read(completed).unwrap(),
+        *server.data,
+        "an unrelated failed worker must not drop an active transfer future"
+    );
+}
+
+#[tokio::test]
+async fn single_stream_pauses_between_chunks_and_resumes_with_verified_bytes() {
+    let hits = Arc::new(AtomicUsize::new(0));
+    let handler_hits = hits.clone();
+    let app = Router::new().route(
+        "/chunks",
+        get(move || {
+            let hits = handler_hits.clone();
+            async move {
+                hits.fetch_add(1, Ordering::SeqCst);
+                let stream = futures_util::stream::unfold(0u32, |i| async move {
+                    if i == 40 {
+                        return None;
+                    }
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                    Some((Ok::<_, std::io::Error>(Bytes::from(vec![7u8; 4096])), i + 1))
+                });
+                Body::from_stream(stream)
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let tmp = TempDir::new("stream-pause");
+    let destination = tmp.path().join("download");
+    let data = vec![7u8; 40 * 4096];
+    let request = req(vec![url(addr, "/chunks")], &data, destination.clone());
+    let sink = ControlledSink::new();
+    let worker_sink = sink.clone();
+    let task =
+        tokio::spawn(async move { downloader().fetch_many(vec![request], &*worker_sink).await });
+    wait_until(|| sink.rec.progress_count() > 0 && sink.rec.last_progress().0 > 0).await;
+    sink.control.pause().unwrap();
+    wait_until(|| sink.paused()).await;
+    let paused_progress = sink.rec.last_progress();
+    assert!(!task.is_finished());
+    tokio::time::sleep(Duration::from_millis(40)).await;
+    assert_eq!(sink.rec.last_progress(), paused_progress);
+    sink.control.resume().unwrap();
+    tokio::time::timeout(Duration::from_secs(3), task)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(std::fs::read(destination).unwrap(), data);
+    assert_eq!(
+        hits.load(Ordering::SeqCst),
+        1,
+        "resume continues the same response"
+    );
+    server.abort();
+}
+
+#[tokio::test]
+async fn cancel_while_paused_wakes_download_without_starting_requests() {
+    let (server, addr) = start(1024).await;
+    let tmp = TempDir::new("paused-cancel");
+    let sink = ControlledSink::new();
+    sink.control.pause().unwrap();
+    let worker_sink = sink.clone();
+    let request = req(vec![url(addr, "/ok/a")], &server.data, tmp.path().join("a"));
+    let task =
+        tokio::spawn(async move { downloader().fetch_many(vec![request], &*worker_sink).await });
+    wait_until(|| sink.paused()).await;
+    sink.control.cancel().unwrap();
+    let error = tokio::time::timeout(Duration::from_secs(3), task)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(error.code, ErrorCode::Cancelled);
+    assert_eq!(server.hits("/ok/a"), 0);
 }
 
 fn downloader() -> HttpDownloader {

@@ -8,10 +8,11 @@ use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
-use futures_util::{StreamExt, TryStreamExt};
+use futures_util::StreamExt;
 use lc_runtime::{CancelToken, ProgressSink};
 use lc_types::settings::{ProxyCfg, ProxyKind};
-use lc_types::{AppError, AppResult, ErrorCode};
+use lc_types::task::TaskEvent;
+use lc_types::{AppError, AppResult, ErrorCode, TaskId};
 use reqwest::header::{CONTENT_RANGE, CONTENT_TYPE, RANGE};
 use reqwest::StatusCode;
 use sha1::{Digest, Sha1};
@@ -42,6 +43,22 @@ const UNCONFIGURED_PROXY: &str = "http://127.0.0.1:9";
 /// How long a host that failed at the transport level (refused, reset,
 /// timed out) stays demoted: one attempt per URL, mirrors first.
 const UNREACHABLE_TTL: Duration = Duration::from_secs(10 * 60);
+
+/// A parallel worker may cancel and report progress, but cannot acknowledge a
+/// task-wide pause while its siblings are still writing. The batch owner does so.
+struct BatchSink<'a>(&'a dyn ProgressSink);
+
+impl ProgressSink for BatchSink<'_> {
+    fn task_id(&self) -> TaskId {
+        self.0.task_id()
+    }
+    fn emit(&self, event: TaskEvent) {
+        self.0.emit(event);
+    }
+    fn cancel_token(&self) -> &CancelToken {
+        self.0.cancel_token()
+    }
+}
 
 /// Production implementation of [`Downloader`].
 ///
@@ -498,7 +515,7 @@ impl HttpDownloader {
         prog: &Progress<'_>,
         sink: &dyn ProgressSink,
     ) -> AppResult<()> {
-        sink.check_cancelled()?;
+        sink.checkpoint().await?;
         let dest = req.dest.clone();
         self.with_path_lock(
             &dest,
@@ -515,7 +532,7 @@ impl HttpDownloader {
         prog: &Progress<'_>,
         sink: &dyn ProgressSink,
     ) -> AppResult<()> {
-        sink.check_cancelled()?;
+        sink.checkpoint().await?;
         let cancel = sink.cancel_token();
 
         if let Some(parent) = req.dest.parent() {
@@ -550,14 +567,14 @@ impl HttpDownloader {
 
         let (req_ref, part_ref, counted_ref) = (&req, part.as_path(), &counted);
         for url in &candidates {
-            sink.check_cancelled()?;
+            sink.checkpoint().await?;
             let res = self
                 .run_routed(url, Route::Auto, Some(cancel), move |client| async move {
                     let host = self.host_semaphore(url);
                     let _host = host.acquire().await.map_err(|_| {
                         AttemptError::fatal(AppError::internal("host semaphore closed"))
                     })?;
-                    self.attempt(&client, url, req_ref, part_ref, prog, counted_ref, cancel)
+                    self.attempt(&client, url, req_ref, part_ref, prog, counted_ref, sink)
                         .await
                 })
                 .await;
@@ -584,8 +601,9 @@ impl HttpDownloader {
         part: &Path,
         prog: &Progress<'_>,
         counted: &AtomicU64,
-        cancel: &CancelToken,
+        sink: &dyn ProgressSink,
     ) -> Result<(), AttemptError> {
+        let cancel = sink.cancel_token();
         // Every attempt re-derives progress from what is on disk.
         prog.rollback(counted.swap(0, Ordering::Relaxed));
         // Without a hash, an HTML block page would be saved as the file.
@@ -696,6 +714,10 @@ impl HttpDownloader {
         let mut written = part_len;
         let mut stream = resp.bytes_stream();
         loop {
+            if let Err(error) = sink.checkpoint().await {
+                let _ = out.flush().await;
+                return Err(AttemptError::fatal(error));
+            }
             let next = tokio::select! {
                 biased;
                 () = cancel.cancelled() => {
@@ -816,7 +838,7 @@ fn content_type(resp: &reqwest::Response) -> Option<&str> {
 #[async_trait]
 impl Downloader for HttpDownloader {
     async fn fetch_many(&self, reqs: Vec<DownloadReq>, sink: &dyn ProgressSink) -> AppResult<()> {
-        sink.check_cancelled()?;
+        sink.checkpoint().await?;
         let reqs = dedup_by_dest(reqs);
         let total = reqs
             .iter()
@@ -824,10 +846,32 @@ impl Downloader for HttpDownloader {
             .try_fold(0u64, |acc, s| s.map(|s| acc + s));
         let prog = Progress::new(sink, total);
         prog.emit(true);
-        let limit = self.cfg.max_parallel;
-        futures_util::stream::iter(reqs.into_iter().map(Ok::<_, AppError>))
-            .try_for_each_concurrent(limit, |req| self.fetch_one(req, &prog, sink))
-            .await?;
+        let limit = self.cfg.max_parallel.max(1);
+        let mut pending = reqs.into_iter().peekable();
+        let worker_sink = BatchSink(sink);
+        while pending.peek().is_some() {
+            sink.checkpoint().await?;
+            let batch: Vec<_> = pending.by_ref().take(limit).collect();
+            if batch.len() == 1 {
+                // A sole transfer can acknowledge pauses between response chunks.
+                for req in batch {
+                    self.fetch_one(req, &prog, sink).await?;
+                }
+            } else {
+                // join_all drains every worker, including its cancellation flush,
+                // before propagating failure or acknowledging the task-wide pause.
+                let results = futures_util::future::join_all(
+                    batch
+                        .into_iter()
+                        .map(|req| self.fetch_one(req, &prog, &worker_sink)),
+                )
+                .await;
+                for result in results {
+                    result?;
+                }
+            }
+            sink.checkpoint().await?;
+        }
         prog.emit(true);
         Ok(())
     }

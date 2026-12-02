@@ -2502,7 +2502,7 @@ async fn fetch_pack(
     let (mut done, mut shown) = (0u64, 0u64);
     sink.progress(0, Some(size), "rooms.packDownload");
     while done < size {
-        sink.check_cancelled()?;
+        sink.checkpoint().await?;
         let want = usize::try_from(size - done).map_or(buf.len(), |r| r.min(buf.len()));
         let n = match recv.read(&mut buf[..want]).await {
             Ok(Some(n)) => n,
