@@ -15,18 +15,17 @@ log() { echo "$(date -u +%FT%TZ) $*"; }
 fetch_run() {
   tag="$1"; shift
   dir="$(mktemp -d)"
-  ok=""
-  # Prefer files at the tag; fall back to main (older tags predate CHANGELOG.md/the script).
-  for ref in "$tag" main; do
-    raw="https://raw.githubusercontent.com/$REPO/$ref"
-    if wget -q -O "$dir/CHANGELOG.md" "$raw/CHANGELOG.md" 2>/dev/null &&
-      wget -q -O "$dir/telegram-changelog.mjs" "$raw/scripts/telegram-changelog.mjs" 2>/dev/null; then
-      ok="$ref"
-      break
-    fi
-  done
+  raw="https://raw.githubusercontent.com/$REPO"
+  # The announcement text comes from the tag, so a re-run repeats that release.
+  # The script always comes from main: a fix to it must reach every later run
+  # instead of being pinned to an old tag (that is how 1.7.0 kept failing).
+  if wget -q -O "$dir/CHANGELOG.md" "$raw/$tag/CHANGELOG.md" 2>/dev/null &&
+    wget -q -O "$dir/telegram-changelog.mjs" "$raw/main/scripts/telegram-changelog.mjs" 2>/dev/null; then
+    ok="yes"
+  else
+    ok=""
+  fi
   if [ -n "$ok" ]; then
-    [ "$ok" = "$tag" ] || log "files not found at $tag, using $ok"
     (cd "$dir" && node telegram-changelog.mjs "$tag" "$@")
     rc=$?
   else

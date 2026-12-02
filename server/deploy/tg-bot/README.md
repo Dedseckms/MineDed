@@ -6,8 +6,10 @@ executes `loop.sh` every 10 min:
 
 1. `GET api.github.com/repos/Dedseckms/MineDed/releases/latest` (unauthenticated).
 2. If `tag_name` differs from the state file (`tg-bot_state` volume, `last_tag`), download
-   `CHANGELOG.md` and `scripts/telegram-changelog.mjs` from raw.githubusercontent.com at the tag
-   (fallback `main` for old tags) and run `node telegram-changelog.mjs <tag>`.
+   `CHANGELOG.md` at the tag and `scripts/telegram-changelog.mjs` from `main`, then run
+   `node telegram-changelog.mjs <tag>`. The script comes from `main` on purpose: a fix to it
+   must apply to every later run. Photo captions cap at 1024 characters, so a long section
+   posts the card first and the rest as a follow-up message.
 3. Save the tag only on success. Without a readable/writable state file the loop exits
    (never posts), so a broken volume cannot cause repeated posts.
 
