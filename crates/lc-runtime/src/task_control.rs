@@ -148,6 +148,8 @@ impl TaskControl {
     pub async fn checkpoint(&self) -> AppResult<()> {
         loop {
             let wake = self.0.wake.notified();
+            tokio::pin!(wake);
+            wake.as_mut().enable();
             let update = {
                 let mut s = self.0.state.lock().unwrap_or_else(|e| e.into_inner());
                 if self.0.cancel.is_cancelled() {
