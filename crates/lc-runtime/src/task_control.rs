@@ -25,7 +25,7 @@ struct Inner {
     state: Mutex<State>,
     cancel: CancelToken,
     wake: Notify,
-    observer: Arc<dyn Fn(ControlSnapshot) + Send + Sync>,
+    observer: Mutex<Option<Arc<dyn Fn(ControlSnapshot) + Send + Sync>>>,
 }
 
 /// Cooperative task control. Paused is acknowledged only at an async safe point.
@@ -52,8 +52,20 @@ impl TaskControl {
             }),
             cancel,
             wake: Notify::new(),
-            observer,
+            observer: Mutex::new(Some(observer)),
         }))
+    }
+
+    fn publish(&self, snapshot: ControlSnapshot) {
+        let observer = self
+            .0
+            .observer
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if let Some(observer) = observer {
+            observer(snapshot);
+        }
     }
 
     pub fn pause(&self) -> AppResult<()> {
@@ -73,7 +85,7 @@ impl TaskControl {
             s.snapshot.revision += 1;
             s.snapshot
         };
-        (self.0.observer)(next);
+        self.publish(next);
         Ok(())
     }
 
@@ -92,7 +104,7 @@ impl TaskControl {
             s.snapshot
         };
         self.0.wake.notify_waiters();
-        (self.0.observer)(next);
+        self.publish(next);
         Ok(())
     }
 
@@ -115,7 +127,7 @@ impl TaskControl {
             s.snapshot
         };
         self.0.wake.notify_waiters();
-        (self.0.observer)(next);
+        self.publish(next);
         Ok(())
     }
 
@@ -134,13 +146,18 @@ impl TaskControl {
             s.snapshot
         };
         self.0.wake.notify_waiters();
-        (self.0.observer)(next);
+        self.publish(next);
         Ok(())
     }
 
     pub fn finish(&self) {
         let mut s = self.0.state.lock().unwrap_or_else(|e| e.into_inner());
         s.finished = true;
+        self.0
+            .observer
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
         s.requested = false;
         self.0.wake.notify_waiters();
     }
@@ -167,7 +184,7 @@ impl TaskControl {
                 }
             };
             if let Some(update) = update {
-                (self.0.observer)(update);
+                self.publish(update);
             }
             tokio::select! {
                 () = self.0.cancel.cancelled() => {},

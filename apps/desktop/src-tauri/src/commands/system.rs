@@ -43,8 +43,9 @@ pub async fn system_storage_clean(
 ) -> AppResult<lc_types::TaskId> {
     super::instances::maintenance_idle(&state).await?;
     let paths = state.paths.clone();
-    let registry = state.tasks.clone();
-    Ok(crate::tasks::spawn_task(
+    let instances = state.instances.clone();
+    let launcher = state.launcher.clone();
+    Ok(crate::tasks::spawn_exclusive_task(
         &app,
         &state.tasks,
         lc_types::task::TaskKind::InstanceRepair,
@@ -53,19 +54,16 @@ pub async fn system_storage_clean(
         move |sink| async move {
             use lc_runtime::ProgressSink;
             sink.checkpoint().await?;
-            if registry.list().iter().any(|task| {
-                task.id != sink.task_id()
-                    && !matches!(
-                        task.status,
-                        lc_types::task::TaskStatus::Succeeded
-                            | lc_types::task::TaskStatus::Failed
-                            | lc_types::task::TaskStatus::Cancelled
-                    )
-            }) {
-                return Err(lc_types::AppError::new(
-                    lc_types::ErrorCode::Conflict,
-                    "cleanup requires idle tasks",
-                ));
+            for instance in instances.list().await? {
+                if matches!(
+                    launcher.state(instance.id),
+                    lc_types::instance::RunState::Running | lc_types::instance::RunState::Preparing
+                ) {
+                    return Err(lc_types::AppError::new(
+                        lc_types::ErrorCode::Conflict,
+                        "cleanup requires stopped games",
+                    ));
+                }
             }
             tokio::task::spawn_blocking(move || {
                 lc_core::maintenance::storage_clean(&paths, &scan_id, &categories, &*sink)

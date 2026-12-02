@@ -138,7 +138,11 @@ pub fn storage_scan(paths: &Paths) -> AppResult<StorageReport> {
         .map_err(|_| AppError::internal("cleanup plan lock poisoned"))?;
     store.retain(|_, plan| plan.created.elapsed().is_ok_and(|age| age < TTL));
     if store.len() >= 8 {
-        if let Some(oldest) = store.iter().min_by_key(|(_, plan)| plan.created).map(|(key, _)| key.clone()) {
+        if let Some(oldest) = store
+            .iter()
+            .min_by_key(|(_, plan)| plan.created)
+            .map(|(key, _)| key.clone())
+        {
             store.remove(&oldest);
         }
     }

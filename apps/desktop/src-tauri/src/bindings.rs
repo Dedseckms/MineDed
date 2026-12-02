@@ -32,8 +32,15 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             instances::instance_launch,
             instances::instance_kill,
             instances::instance_state,
+            instances::instance_backups,
+            instances::instance_backup_create,
+            instances::instance_backup_restore,
+            instances::instance_diagnose,
+            instances::instance_diagnostics_export,
             system::system_info,
             system::ram_recommend,
+            system::system_storage_scan,
+            system::system_storage_clean,
             // mods
             loaders::loader_versions,
             content::content_search,
@@ -71,6 +78,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             skins::cape_set,
             // net
             vpn::vpn_state,
+            vpn::vpn_diagnose,
             vpn::vpn_set_subscription,
             vpn::vpn_import_subscription_file,
             vpn::vpn_refresh,
@@ -158,6 +166,9 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             settings::settings_set,
             tasks::tasks_list,
             tasks::task_cancel,
+            tasks::task_pause,
+            tasks::task_resume,
+            tasks::task_remove,
             // release
             app::app_version,
             app::app_quit,

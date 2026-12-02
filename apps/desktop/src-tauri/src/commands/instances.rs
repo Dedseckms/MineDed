@@ -8,7 +8,7 @@ use tauri::ipc::Channel;
 use tauri::{AppHandle, State};
 
 use crate::state::AppState;
-use crate::tasks::spawn_task;
+use crate::tasks::{spawn_exclusive_task, spawn_task};
 
 #[tauri::command]
 #[specta::specta]
@@ -68,12 +68,14 @@ pub async fn instance_update(
     id: InstanceId,
     patch: InstancePatch,
 ) -> AppResult<Instance> {
+    let _access = state.tasks.data_access().await;
     state.instances.update(id, patch).await
 }
 
 #[tauri::command]
 #[specta::specta]
 pub async fn instance_delete(state: State<'_, AppState>, id: InstanceId) -> AppResult<()> {
+    let _access = state.tasks.data_access().await;
     state.instances.delete(id).await
 }
 
@@ -114,6 +116,7 @@ pub async fn instance_open_dir(
     id: InstanceId,
     kind: Option<ContentKind>,
 ) -> AppResult<()> {
+    let _access = state.tasks.data_access().await;
     state.instances.get(id).await?;
     let mut dir = state.instances.game_dir(id);
     if let Some(kind) = kind {
@@ -230,7 +233,7 @@ pub async fn instance_backup_create(
     let paths = state.paths.clone();
     let launcher = state.launcher.clone();
     let registry = state.tasks.clone();
-    Ok(spawn_task(
+    Ok(spawn_exclusive_task(
         &app,
         &state.tasks,
         TaskKind::InstanceExport,
@@ -265,7 +268,7 @@ pub async fn instance_backup_restore(
     let paths = state.paths.clone();
     let launcher = state.launcher.clone();
     let registry = state.tasks.clone();
-    Ok(spawn_task(
+    Ok(spawn_exclusive_task(
         &app,
         &state.tasks,
         TaskKind::InstanceRepair,
@@ -285,24 +288,15 @@ pub async fn instance_backup_restore(
 }
 
 fn maintenance_worker_idle(
-    registry: &crate::tasks::TaskRegistry,
+    _registry: &crate::tasks::TaskRegistry,
     launcher: &dyn lc_core::GameLauncher,
     id: InstanceId,
-    task_id: TaskId,
+    _task_id: TaskId,
 ) -> AppResult<()> {
-    if registry.list().iter().any(|task| {
-        task.id != task_id
-            && !matches!(
-                task.status,
-                lc_types::task::TaskStatus::Succeeded
-                    | lc_types::task::TaskStatus::Failed
-                    | lc_types::task::TaskStatus::Cancelled
-            )
-    }) || matches!(launcher.state(id), RunState::Running | RunState::Preparing)
-    {
+    if matches!(launcher.state(id), RunState::Running | RunState::Preparing) {
         return Err(AppError::new(
             ErrorCode::Conflict,
-            "maintenance requires idle tasks and stopped game",
+            "maintenance requires a stopped game",
         ));
     }
     Ok(())
