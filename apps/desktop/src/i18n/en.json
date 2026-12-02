@@ -594,7 +594,11 @@
       "manualHint": "The authors do not allow these files to be downloaded by launchers. Open the page, download the file and put it into the instance folder.",
       "openPage": "Open download page",
       "already": "Already installed: {{list}}",
-      "nothing": "Everything is already installed."
+      "nothing": "Everything is already installed.",
+      "changeVersion": "{{from}} → {{to}}",
+      "reinstallVersion": "Reinstall · {{to}}",
+      "addVersion": "Will be added · {{version}}",
+      "backupHint": "An assembly backup is created before files are changed. Worlds are not included."
     },
     "shaders": {
       "hintTitle": "Shaders need a shader loader",
@@ -634,7 +638,16 @@
       "open": "Open the file page"
     },
     "broken": "Broken",
-    "brokenHint": "Empty file — remove and install again"
+    "brokenHint": "Empty file — remove and install again",
+    "pins": {
+      "pinned": "Version pinned",
+      "pinNamed": "Pin {{name}} version",
+      "unpinNamed": "Unpin {{name}}",
+      "pinHint": "Keep this version during updates",
+      "unpinHint": "Allow this file to update",
+      "hint": "Pinned versions are not replaced by updates. Unpin a file before changing its version.",
+      "skipped": "Pinned and excluded from updates: {{count}}"
+    }
   },
   "skins": {
     "library": "Skin library",
@@ -876,7 +889,9 @@
       "kickTitle": "Kick the player?",
       "kickMessage": "{{name}} will be disconnected from the room.",
       "waiting": "Waiting for friends… Send them the code or link.",
-      "none": "Nobody here yet"
+      "none": "Nobody here yet",
+      "highLatency": "High latency: interruptions are possible",
+      "pathSummary": "Direct: {{direct}} · Via relay: {{relay}} · Connecting: {{connecting}}"
     },
     "path": {
       "direct": "Direct",
@@ -915,6 +930,19 @@
     "authModeDisabled": {
       "yggdrasil": "“My server” is unavailable: your default account is offline. Make a server account the default.",
       "open": "“Open” is unavailable: with a server account the world runs in online mode and offline friends can't join."
+    },
+    "comparison": {
+      "title": "Compare with my instance",
+      "instance": "Instance to compare",
+      "compare": "Compare",
+      "mc": "Minecraft version",
+      "loader": "Loader",
+      "loaderVersion": "Loader version",
+      "modsHash": "Mod file contents",
+      "same": "Matches",
+      "different": "Differs",
+      "hint": "Comparison reads current mod files. Compatibility is checked again when attaching the instance.",
+      "separateCopy": "Downloading creates a separate compatible instance. Your original instance and its worlds are not replaced."
     }
   },
   "voice": {
@@ -1364,7 +1392,7 @@
       "java": "Java",
       "backups": "Backups",
       "cache": "Cache",
-      "logs": "Logs"
+      "logs": "Data-directory logs"
     }
   },
   "diagnostics": {
