@@ -70,6 +70,9 @@ impl TaskEvent {
 #[serde(rename_all = "camelCase")]
 pub enum TaskStatus {
     Running,
+    Pausing,
+    Paused,
+    Cancelling,
     Succeeded,
     Failed,
     Cancelled,
@@ -86,6 +89,27 @@ pub struct TaskSummary {
     pub done: u64,
     pub total: Option<u64>,
     pub stage: String,
+    #[serde(default = "enabled")]
+    #[specta(optional)]
+    pub can_pause: bool,
+    #[serde(default = "enabled")]
+    #[specta(optional)]
+    pub can_cancel: bool,
+    /// Monotonic control revision, including terminal completion, for delayed IPC responses.
+    #[serde(default)]
+    #[specta(optional)]
+    pub control_revision: u64,
+}
+
+fn enabled() -> bool {
+    true
+}
+
+impl TaskStatus {
+    /// Only completed outcomes release task resources and busy guards.
+    pub fn is_terminal(self) -> bool {
+        matches!(self, Self::Succeeded | Self::Failed | Self::Cancelled)
+    }
 }
 
 #[cfg(test)]

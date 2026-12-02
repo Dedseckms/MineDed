@@ -4,6 +4,16 @@ import type { AppError, TaskEvent, TaskKind, TaskStatus, TaskSummary } from "../
 /** Max log lines kept per task (the task center shows only the tail). */
 export const TASK_LOG_LIMIT = 50;
 
+/** Pausing, paused and cancelling work remain active until a terminal status arrives. */
+export function isTaskTerminal(status: TaskStatus): boolean {
+  return status === "succeeded" || status === "failed" || status === "cancelled";
+}
+
+/** True while a known task still owns resources, including cooperative cleanup. */
+export function isTaskActive(task: { status: TaskStatus } | null | undefined): boolean {
+  return task !== null && task !== undefined && !isTaskTerminal(task.status);
+}
+
 export interface TaskView {
   id: string;
   kind: TaskKind | null;
@@ -18,6 +28,11 @@ export interface TaskView {
   log: string[];
   /** `true` when this window owns the task's channel (fresher than summaries). */
   live: boolean;
+  canPause?: boolean;
+  canCancel?: boolean;
+  controlRevision?: number;
+  /** A terminal summary can arrive before the channel delivers its detailed error. */
+  receivedFinished?: boolean;
 }
 
 function blank(id: string): TaskView {
@@ -33,6 +48,7 @@ function blank(id: string): TaskView {
     error: null,
     log: [],
     live: true,
+    controlRevision: 0,
   };
 }
 
@@ -44,10 +60,10 @@ export function statusFromError(error: AppError | null): TaskStatus {
 /** Applies one channel event. Events after `finished` are ignored. */
 export function applyTaskEvent(prev: TaskView | undefined, ev: TaskEvent): TaskView {
   const base = prev ?? blank(ev.id);
-  if (base.status !== "running" && ev.type !== "started") return base;
+  if (isTaskTerminal(base.status) && (ev.type !== "finished" || base.receivedFinished)) return base;
   switch (ev.type) {
     case "started":
-      return { ...base, kind: ev.kind, titleKey: ev.titleKey, status: "running", live: true };
+      return { ...base, kind: ev.kind, titleKey: ev.titleKey, status: prev ? base.status : "running", live: true };
     case "progress":
       return {
         ...base,
@@ -62,7 +78,14 @@ export function applyTaskEvent(prev: TaskView | undefined, ev: TaskEvent): TaskV
       return { ...base, log: log.length > TASK_LOG_LIMIT ? log.slice(-TASK_LOG_LIMIT) : log };
     }
     case "finished":
-      return { ...base, status: statusFromError(ev.error), error: ev.error, speedBps: null };
+      return {
+        ...base,
+        status: statusFromError(ev.error),
+        error: ev.error,
+        speedBps: null,
+        controlRevision: (base.controlRevision ?? 0) + (isTaskTerminal(base.status) ? 0 : 1),
+        receivedFinished: true,
+      };
   }
 }
 
@@ -72,13 +95,22 @@ export function applyTaskEvent(prev: TaskView | undefined, ev: TaskEvent): TaskV
  */
 export function mergeSummary(prev: TaskView | undefined, s: TaskSummary): TaskView {
   const base = prev ?? { ...blank(s.id), live: false };
-  const next: TaskView = { ...base, kind: s.kind, titleKey: s.titleKey || base.titleKey };
-  if (base.status !== "running") return next; // already final locally
-  if (s.status !== "running") {
+  const revision = s.controlRevision ?? 0;
+  if (prev && revision < (base.controlRevision ?? 0)) return base;
+  const next: TaskView = {
+    ...base,
+    kind: s.kind,
+    titleKey: s.titleKey || base.titleKey,
+    canPause: s.canPause ?? true,
+    canCancel: s.canCancel ?? true,
+    controlRevision: revision,
+  };
+  if (isTaskTerminal(base.status)) return next; // already final locally
+  if (isTaskTerminal(s.status)) {
     return { ...next, status: s.status, done: s.done, total: s.total, speedBps: null };
   }
-  if (base.live) return next;
-  return { ...next, done: s.done, total: s.total, stage: s.stage };
+  if (base.live) return { ...next, status: s.status };
+  return { ...next, status: s.status, done: s.done, total: s.total, stage: s.stage };
 }
 
 /** Progress in 0..1, or `null` when the total is unknown (indeterminate bar). */

@@ -31,6 +31,7 @@ import { BackgroundPreview } from "../appearance/backgrounds";
 import { MemoryEditor, useFormatMb } from "../common/MemoryEditor";
 import { AboutSection } from "../updates/AboutSection";
 import { VoiceSettingsSection } from "../voice/VoiceSettingsSection";
+import { StorageSection } from "./StorageSection";
 
 type ThemeChoice = "dark" | "light" | "system";
 
@@ -534,6 +535,7 @@ export function SettingsScreen() {
     <div className="flex flex-col gap-6">
       <AppearanceSection settings={settings.data} />
       <VoiceSettingsSection />
+      <StorageSection />
       <DataSection />
       {/* Before the game section: its sticky save bar must stay the last element. */}
       <AboutSection settings={settings.data} />

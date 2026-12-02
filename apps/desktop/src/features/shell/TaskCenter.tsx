@@ -1,3 +1,4 @@
+import { isTaskTerminal } from "../../lib/tasks";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -36,7 +37,7 @@ export function TaskCenter() {
     };
   }, [open]);
 
-  const hasFinished = tasks.some((x) => x.status !== "running");
+  const hasFinished = tasks.some((x) => isTaskTerminal(x.status));
 
   return (
     <div ref={rootRef} className="relative">

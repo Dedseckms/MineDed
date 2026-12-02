@@ -1,3 +1,4 @@
+import { isTaskActive } from "../../lib/tasks";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -34,6 +35,7 @@ import { TaskProgress } from "../tasks/TaskProgress";
 import { AppsSection } from "./AppsSection";
 import { MinededCard } from "./MinededCard";
 import { SourceControl } from "./SourceControl";
+import { ConnectionDiagnostics } from "./ConnectionDiagnostics";
 
 const NODE_ROW = 52;
 const NODE_VIEWPORT = 416;
@@ -112,7 +114,7 @@ function SubscriptionSection({ state }: { state: VpnState | undefined }) {
     invalidate: [qk.vpnState, qk.vpnNodes],
   });
   const task = useTaskView(refresh.data);
-  const refreshing = refresh.isPending || task?.status === "running";
+  const refreshing = refresh.isPending || isTaskActive(task);
 
   const parsed = parseSubscriptionUrls(text);
   const urlError = parsed.ok ? null : parsed.error;
@@ -334,7 +336,10 @@ export function VpnScreen() {
     <div className="flex flex-col gap-6">
       <p className="text-sm text-muted">{t("vpn.intro")}</p>
       <div className="grid items-start gap-6 lg:grid-cols-2">
-        <MinededCard state={state.data} />
+        <div className="flex flex-col gap-6">
+          <MinededCard state={state.data} />
+          {state.data?.source === "mineded" ? <NodesSection running={state.data.running} /> : null}
+        </div>
         <div className="flex flex-col gap-6">
           <SubscriptionSection state={state.data} />
           {state.data?.source === "mineded" ? null : <NodesSection running={state.data?.running ?? false} />}
@@ -348,6 +353,7 @@ export function VpnScreen() {
         <StatusSection state={state.data} hasNodes={(nodes.data?.length ?? 0) > 0} />
       )}
       <AppsSection />
+      <ConnectionDiagnostics />
     </div>
   );
 }

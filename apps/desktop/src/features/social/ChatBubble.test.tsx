@@ -172,7 +172,7 @@ describe("message actions", () => {
     expect(toolbar.textContent).toBe("");
     expect(
       toolbar.querySelectorAll("button").length,
-    ).toBeLessThanOrEqual(2);
+    ).toBeLessThanOrEqual(3);
   });
 
   it("shows on hover and focus-within; touch reveals it on the bubble", () => {
@@ -187,9 +187,35 @@ describe("message actions", () => {
     expect(bubble.className).toContain('focus-within:[&_[data-testid=message-actions]]:flex');
   });
 
+  it("copies the message text to the clipboard", async () => {
+    const writeText = vi.fn(async () => {});
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+    mount([message({ type: "text", text: "https://example.com/x" })]);
+    fireEvent.click(
+      screen.getByRole("button", { name: i18n.t("social.copyMessage") }),
+    );
+    expect(writeText).toHaveBeenCalledWith("https://example.com/x");
+    // The icon turns into a check and the label reports the copy.
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: i18n.t("social.messageCopied") }),
+      ).toBeTruthy(),
+    );
+  });
+
+  it("copies a caption-less attachment by its file name", () => {
+    const writeText = vi.fn(async () => {});
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+    mount([image("screenshot.png")]);
+    fireEvent.click(
+      screen.getByRole("button", { name: i18n.t("social.copyMessage") }),
+    );
+    expect(writeText).toHaveBeenCalledWith("screenshot.png");
+  });
+
   it("deletes own messages and reports other people's", () => {
     mount([message({ type: "text", text: "mine" })]);
-    // Own message: only "delete" is offered.
+    // Own message: "delete" is offered, "report" is not.
     expect(
       screen.getByRole("button", { name: i18n.t("social.deleteMessage") }),
     ).toBeTruthy();
@@ -224,13 +250,13 @@ describe("message actions", () => {
     ).toBeNull();
   });
 
-  it("adds the moderator action as a second icon for moderators", () => {
+  it("adds the moderator action as a third icon for moderators", () => {
     const onModerateDelete = vi.fn();
     const peer = message({ type: "text", text: "spam" });
     peer.author = { ...SOCIAL_PEER, uuid: "9".repeat(32) };
     mount([peer], { canModerate: true, onModerateDelete });
     const toolbar = toolbarOf(document.body);
-    expect(toolbar.querySelectorAll("button")).toHaveLength(2);
+    expect(toolbar.querySelectorAll("button")).toHaveLength(3);
     fireEvent.click(screen.getByRole("button", { name: i18n.t("social.moderateDelete") }));
     expect(onModerateDelete).toHaveBeenCalledTimes(1);
   });

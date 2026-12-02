@@ -1,3 +1,4 @@
+import { isTaskActive } from "../../lib/tasks";
 import { AnimatePresence, motion } from "motion/react";
 import { useTranslation } from "react-i18next";
 
@@ -31,7 +32,7 @@ export function InstallUpdateControls({ info, onLater }: { info: UpdateInfo; onL
   const failed = task?.status === "failed" || error !== null;
   return (
     <div className="flex flex-col gap-2">
-      {task?.status === "running" ? <TaskProgress task={task} compact /> : null}
+      {task && isTaskActive(task) ? <TaskProgress task={task} compact /> : null}
       {task?.status === "failed" && task.error ? <ErrorMessage error={task.error} /> : null}
       <ErrorMessage error={error} />
       <div className="flex flex-wrap items-center gap-2">

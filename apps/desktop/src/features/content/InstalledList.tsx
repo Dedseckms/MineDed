@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 
 import type { ContentKind, InstalledContent, Instance, LocalDepIssue } from "../../bindings";
 import { pickFiles } from "../../api/dialog";
-import { useAddLocalContent, useCheckLocalDeps, useRemoveContent, useSetContentEnabled } from "../../api/queries";
+import { useAddLocalContent, useCheckLocalDeps, useContentPins, useRemoveContent, useSetContentEnabled, useSetContentPinned } from "../../api/queries";
 import type { InstallRequest } from "./InstallPlanDialog";
 import { LocalDepsDialog } from "./LocalDepsDialog";
 import { Button } from "../../components/ui/Button";
@@ -22,10 +22,16 @@ function Row({
   item,
   onToggle,
   onRemove,
+  pinned,
+  pinBusy,
+  onPin,
 }: {
   item: InstalledContent;
   onToggle: (enabled: boolean) => void;
   onRemove: () => void;
+  pinned: boolean;
+  pinBusy: boolean;
+  onPin: () => void;
 }) {
   const { t } = useTranslation();
   const name = displayName(item);
@@ -49,9 +55,10 @@ function Row({
         </p>
       </div>
       {item.broken ? <Badge tone="warning">{t("content.broken")}</Badge> : null}
-      {item.updateAvailable ? <Badge tone="info">{t("content.updateAvailable")}</Badge> : null}
+      {pinned ? <Badge tone="warning">{t("content.pins.pinned")}</Badge> : item.updateAvailable ? <Badge tone="info">{t("content.updateAvailable")}</Badge> : null}
       <Badge tone={sourceTone(item.source)}>{t(`content.source.${item.source}`)}</Badge>
       <ProjectPageLink source={item.source} projectId={item.projectId} slug={item.slug} kind={item.kind} iconOnly />
+      <Button size="sm" variant="ghost" disabled={pinBusy} aria-pressed={pinned} title={t(pinned ? "content.pins.unpinHint" : "content.pins.pinHint")} aria-label={t(pinned ? "content.pins.unpinNamed" : "content.pins.pinNamed", { name })} icon={<Icon name={pinned ? "lock" : "shield"} />} onClick={onPin} />
       <Button size="sm" variant="ghost" className="text-danger" icon={<Icon name="trash" />} aria-label={t("content.removeNamed", { name })} onClick={onRemove} />
     </div>
   );
@@ -123,6 +130,8 @@ export function InstalledList({
   const [removing, setRemoving] = useState<InstalledContent | null>(null);
   const toggle = useSetContentEnabled(instance.id);
   const remove = useRemoveContent(instance.id);
+  const pins = useContentPins(instance.id);
+  const setPinned = useSetContentPinned(instance.id);
   const shown = filterInstalled(items, filter);
   const enabled = items.filter((c) => c.enabled).length;
   const mods = kind === "mod";
@@ -204,6 +213,9 @@ export function InstalledList({
             renderRow={(c) => (
               <Row
                 item={c}
+                pinned={pins.data?.includes(c.fileName) ?? false}
+                pinBusy={pins.isPending || pins.isError || setPinned.isPending}
+                onPin={() => setPinned.mutate({ fileName: c.fileName, pinned: !pins.data?.includes(c.fileName) })}
                 onToggle={(v) => toggle.mutate({ fileName: c.fileName, enabled: v })}
                 onRemove={() => {
                   remove.reset();
@@ -215,6 +227,8 @@ export function InstalledList({
         )}
       </div>
       <ErrorMessage error={toggle.error} />
+      <ErrorMessage error={pins.error ?? setPinned.error} />
+      {pins.data?.length ? <p className="text-xs text-muted">{t("content.pins.hint")}</p> : null}
       <ConfirmDialog
         open={removing !== null}
         danger

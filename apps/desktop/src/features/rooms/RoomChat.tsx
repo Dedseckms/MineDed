@@ -7,6 +7,7 @@ import { Section } from "../../components/ui/Card";
 import { Icon } from "../../components/ui/Icon";
 import { Badge, ErrorMessage } from "../../components/ui/feedback";
 import { TextInput } from "../../components/ui/form";
+import { LinkedText } from "../../components/LinkedText";
 import { CHAT_MAX, chatTime, validateChat } from "../../lib/rooms";
 import { useRoomStore } from "../../stores/roomStore";
 
@@ -48,7 +49,9 @@ export function RoomChat() {
                 <time dateTime={m.sentAt}>{chatTime(m.sentAt)}</time>
                 {m.viaRelay ? <Badge tone="warning">{t("rooms.chat.viaRelay")}</Badge> : null}
               </span>
-              <span className={`rounded-lg px-3 py-1.5 text-sm break-words whitespace-pre-wrap ${own ? "bg-accent/15" : "bg-surface"}`}>{m.text}</span>
+              <span className={`selectable rounded-lg px-3 py-1.5 text-sm break-words whitespace-pre-wrap ${own ? "bg-accent/15" : "bg-surface"}`}>
+                <LinkedText text={m.text} />
+              </span>
             </li>
           );
         })}

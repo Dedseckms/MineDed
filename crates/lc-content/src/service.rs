@@ -53,6 +53,34 @@ pub struct ContentServices {
     pub(crate) inner: Arc<Inner>,
 }
 
+/// Creates an assembly restore point before installing any files. The caller must
+/// hold exclusive data admission and ensure the instance is stopped. Blocking
+/// backup work is awaited to completion, including cancellation cleanup.
+pub async fn install_with_backup(
+    paths: Paths,
+    service: &dyn ContentService,
+    instance: InstanceId,
+    plan: ResolvePlan,
+    sink: Arc<dyn ProgressSink>,
+) -> AppResult<()> {
+    sink.checkpoint().await?;
+    if !plan.install.is_empty() {
+        let backup_sink = sink.clone();
+        tokio::task::spawn_blocking(move || {
+            lc_core::maintenance::backup_create(
+                &paths,
+                instance,
+                lc_types::maintenance::BackupScope::Assembly,
+                &*backup_sink,
+            )
+        })
+        .await
+        .map_err(|e| AppError::internal(format!("backup task failed: {e}")))??;
+    }
+    sink.checkpoint().await?;
+    service.install(instance, plan, &*sink).await
+}
+
 /// A file found in one of the content folders.
 #[derive(Debug, Clone)]
 pub(crate) struct DiskFile {
@@ -244,6 +272,25 @@ impl Inner {
             })
     }
 
+    async fn check_pins(&self, id: InstanceId, versions: &[ContentVersion]) -> AppResult<()> {
+        let pins = crate::pins::list(&self.paths, id).await?;
+        let idx = ContentIndex::load(&self.instance_dir(id)).await?;
+        for file in self.scan(&self.instances.game_dir(id)).await? {
+            if !pins.iter().any(|name| name == file.base()) {
+                continue;
+            }
+            let entry = idx.files.get(&file.key());
+            crate::pins::check_identity(
+                file.base(),
+                entry.map(|e| e.source).unwrap_or(ContentSourceKind::Local),
+                entry.map(|e| e.project_id.as_str()),
+                entry.map(|e| e.version_id.as_str()),
+                versions,
+            )?;
+        }
+        Ok(())
+    }
+
     /// Downloads `versions` into the instance, replacing older files of the same
     /// projects (keeping their disabled state) and updating the index.
     pub async fn install_versions(
@@ -252,6 +299,7 @@ impl Inner {
         versions: &[ContentVersion],
         sink: &dyn ProgressSink,
     ) -> AppResult<()> {
+        self.check_pins(id, versions).await?;
         let game = self.instances.game_dir(id);
         let inst_dir = self.instance_dir(id);
         let mut idx = ContentIndex::load(&inst_dir).await?;
@@ -268,7 +316,7 @@ impl Inner {
         let mut reqs = Vec::new();
         let mut jobs = Vec::new();
         for v in versions {
-            sink.check_cancelled()?;
+            sink.checkpoint().await?;
             if v.manual_download {
                 sink.log(&format!("manual download required: {}", v.file_name));
                 continue;
@@ -489,6 +537,7 @@ impl Inner {
         }
         let disk = self.disk_metas(inst, &game, &idx).await?;
         let mut plan = resolve(self, &target, &installed, &disk, picks, extra).await?;
+        self.check_pins(inst.id, &plan.install).await?;
         plan.manual.extend(manual);
         Ok(plan)
     }

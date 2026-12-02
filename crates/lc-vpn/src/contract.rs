@@ -12,6 +12,12 @@ use url::Url;
 
 #[async_trait]
 pub trait VpnController: Send + Sync {
+    /// Inspects the current engine without changing routes, sharing or firewall settings.
+    async fn diagnose(&self) -> AppResult<lc_types::maintenance::ConnectionReport> {
+        Err(lc_types::AppError::not_implemented(
+            "VpnController::diagnose",
+        ))
+    }
     async fn state(&self) -> AppResult<VpnState>;
     /// Several URLs of the same subscription (mirrors); tried in order.
     async fn set_subscription(&self, urls: Vec<String>) -> AppResult<()>;

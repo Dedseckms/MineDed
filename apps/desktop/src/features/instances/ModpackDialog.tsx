@@ -1,3 +1,4 @@
+import { isTaskActive } from "../../lib/tasks";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -48,7 +49,7 @@ export function ModpackDialog({
     project?.projectId ?? null,
     modpackVersionFilter(filters, all || !filtered),
   );
-  const busy = starting || task?.status === "running";
+  const busy = starting || isTaskActive(task);
   const install = (versionId: string | null) => {
     if (project) onInstall({ source: project.source, projectId: project.projectId, versionId });
   };

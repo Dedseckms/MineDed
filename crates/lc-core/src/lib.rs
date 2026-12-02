@@ -6,6 +6,7 @@ mod instances;
 mod java;
 mod launch;
 mod logparse;
+pub mod maintenance;
 mod meta;
 mod prepare;
 mod services;

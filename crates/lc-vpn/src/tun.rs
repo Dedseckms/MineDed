@@ -127,7 +127,7 @@ fn ps_literal(s: &str) -> String {
 
 /// Script that starts `launcher HELPER_ARG ...` elevated and waits for it.
 /// Exit codes: 0 helper finished, [`EXIT_DECLINED`] UAC declined,
-/// [`EXIT_SPAWN_FAILED`] anything else, [`EXIT_BAD_BINARY`] passed through.
+/// [`EXIT_SPAWN_FAILED`] wrapper spawn failure; all helper exit codes pass through.
 #[cfg(windows)]
 pub(crate) fn wrapper_script(launcher: &Path, h: &HelperArgs) -> String {
     let mut args = vec![quote_arg(HELPER_ARG)];
@@ -143,8 +143,8 @@ pub(crate) fn wrapper_script(launcher: &Path, h: &HelperArgs) -> String {
          \x20 exit {EXIT_SPAWN_FAILED}\n\
          }}\n\
          $p.WaitForExit()\n\
-         if ($p.ExitCode -eq {EXIT_BAD_BINARY}) {{ exit {EXIT_BAD_BINARY} }}\n\
-         exit 0\n",
+         if ($null -eq $p.ExitCode) {{ exit {EXIT_SPAWN_FAILED} }}\n\
+         exit $p.ExitCode\n",
         exe = ps_literal(&launcher.to_string_lossy()),
         args = ps_literal(&args.join(" ")),
     )
@@ -401,6 +401,8 @@ mod tests {
         assert!(script.contains("'C:\\Program Files\\L\\launcher.exe'"));
         assert!(script.contains("O''Neil"));
         assert!(script.contains("exit 2"));
+        assert!(script.contains("exit $p.ExitCode"));
+        assert!(!script.contains("exit 0"));
         assert!(script.contains(HELPER_ARG));
 
         let parsed = HelperArgs::parse(&h.to_args()).unwrap();

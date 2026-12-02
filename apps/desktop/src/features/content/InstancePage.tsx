@@ -1,3 +1,4 @@
+import { isTaskActive } from "../../lib/tasks";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -5,7 +6,7 @@ import type { ContentKind, InstalledContent, Instance, ManualDownload, ProjectSu
 import { api, unwrap } from "../../api/client";
 import { useQuery } from "@tanstack/react-query";
 
-import { qk, useContentList, useContentMarks, useInstances, useStartTask } from "../../api/queries";
+import { qk, useContentList, useContentMarks, useContentPins, useInstances, useStartTask } from "../../api/queries";
 import { Button } from "../../components/ui/Button";
 import { Icon } from "../../components/ui/Icon";
 import { Tabs } from "../../components/ui/Tabs";
@@ -75,12 +76,14 @@ function UpdateAll({ instance, items }: { instance: Instance; items: InstalledCo
   const { t } = useTranslation();
   const [taskId, setTaskId] = useState<string | null>(null);
   const task = useTaskView(taskId);
+  const pins = useContentPins(instance.id);
   const update = useStartTask<null>({
     run: (_v, ch) => api.contentUpdateAll(instance.id, ch),
     invalidate: [qk.content(instance.id)],
   });
-  const count = items.filter((c) => c.updateAvailable).length;
-  if (count === 0 && !task) return null;
+  const total = items.filter((c) => c.updateAvailable).length;
+  const count = items.filter((c) => c.updateAvailable && !pins.data?.includes(c.fileName)).length;
+  if (total === 0 && !task) return null;
   return (
     <div className="flex flex-col gap-2 rounded-xl border border-border bg-surface p-3">
       <div className="flex items-center gap-3">
@@ -89,7 +92,7 @@ function UpdateAll({ instance, items }: { instance: Instance; items: InstalledCo
         <Button
           size="sm"
           variant="primary"
-          disabled={count === 0 || task?.status === "running"}
+          disabled={count === 0 || isTaskActive(task) || pins.isPending || pins.isError}
           loading={update.isPending}
           onClick={() => update.mutate(null, { onSuccess: setTaskId })}
         >
@@ -98,6 +101,8 @@ function UpdateAll({ instance, items }: { instance: Instance; items: InstalledCo
       </div>
       {task ? <TaskProgress task={task} compact /> : null}
       <ErrorMessage error={update.error} />
+      <ErrorMessage error={pins.error} />
+      {total !== count ? <p className="text-xs text-muted">{t("content.pins.skipped", { count: total - count })}</p> : null}
     </div>
   );
 }

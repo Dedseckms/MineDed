@@ -1,3 +1,4 @@
+import { isTaskActive } from "../../lib/tasks";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -38,7 +39,7 @@ export function ExportDialog({ instance, onClose }: { instance: Instance | null;
   }, [open, resetExp]);
 
   const error = validateFilePath(path, [packExt(format)]);
-  const running = exp.isPending || task?.status === "running";
+  const running = exp.isPending || isTaskActive(task);
   const done = task?.status === "succeeded";
 
   const submit = () => {

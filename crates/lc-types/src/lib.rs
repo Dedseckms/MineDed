@@ -11,6 +11,7 @@ pub mod events;
 pub mod ids;
 pub mod instance;
 pub mod java;
+pub mod maintenance;
 pub mod room;
 pub mod secret;
 pub mod settings;

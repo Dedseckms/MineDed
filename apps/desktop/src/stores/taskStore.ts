@@ -1,7 +1,7 @@
 import { create } from "zustand";
 
 import type { TaskEvent, TaskSummary } from "../bindings";
-import { type TaskView, applyTaskEvent, mergeSummary } from "../lib/tasks";
+import { type TaskView, applyTaskEvent, mergeSummary, isTaskActive, isTaskTerminal } from "../lib/tasks";
 
 interface TaskState {
   tasks: Record<string, TaskView>;
@@ -18,6 +18,7 @@ interface TaskState {
   applyEvent: (ev: TaskEvent) => void;
   syncSummaries: (list: TaskSummary[]) => void;
   dismissFinished: () => void;
+  dismissTask: (id: string) => void;
   reset: () => void;
 }
 
@@ -39,17 +40,22 @@ const initial = { tasks: {}, firstSeen: {}, nextSeq: 0, order: [], dismissed: {}
 export const useTaskStore = create<TaskState>()((set) => ({
   ...initial,
   applyEvent: (ev) =>
-    set((s) => ({
-      ...see(s, ev.id),
-      tasks: { ...s.tasks, [ev.id]: applyTaskEvent(s.tasks[ev.id], ev) },
-    })),
+    set((s) =>
+      s.dismissed[ev.id]
+        ? s
+        : {
+            ...see(s, ev.id),
+            tasks: { ...s.tasks, [ev.id]: applyTaskEvent(s.tasks[ev.id], ev) },
+          },
+    ),
   syncSummaries: (list) =>
     set((s) => {
       const tasks = { ...s.tasks };
-      let clock: Clock = s;
+      let clock: Clock = { firstSeen: s.firstSeen, nextSeq: s.nextSeq, order: s.order };
       // `tasks_list` order is meaningless (sorted by UUID); unknown tasks get
       // a sequence number in arrival order, known ones keep their position.
       for (const summary of list) {
+        if (s.dismissed[summary.id]) continue;
         tasks[summary.id] = mergeSummary(tasks[summary.id], summary);
         clock = see(clock, summary.id);
       }
@@ -58,8 +64,14 @@ export const useTaskStore = create<TaskState>()((set) => ({
   dismissFinished: () =>
     set((s) => {
       const dismissed = { ...s.dismissed };
-      for (const id of s.order) if (s.tasks[id]?.status !== "running") dismissed[id] = true;
+      for (const id of s.order) if (s.tasks[id] && isTaskTerminal(s.tasks[id].status)) dismissed[id] = true;
       return { dismissed };
+    }),
+  dismissTask: (id) =>
+    set((s) => {
+      const tasks = { ...s.tasks };
+      delete tasks[id];
+      return { tasks, order: s.order.filter((item) => item !== id), dismissed: { ...s.dismissed, [id]: true } };
     }),
   reset: () => set(initial),
 }));
@@ -81,6 +93,6 @@ export function selectVisibleTasks(s: Pick<TaskState, "tasks" | "order" | "dismi
 
 export function selectRunningCount(s: Pick<TaskState, "tasks">): number {
   let n = 0;
-  for (const t of Object.values(s.tasks)) if (t.status === "running") n += 1;
+  for (const t of Object.values(s.tasks)) if (isTaskActive(t)) n += 1;
   return n;
 }

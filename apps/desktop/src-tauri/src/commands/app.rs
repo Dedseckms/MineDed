@@ -38,12 +38,15 @@ pub fn setup_tray(app: &AppHandle) {
     tray::setup(app);
 }
 
-// Manual check (the user pressed "check for updates"): always queries the
-// endpoints, regardless of `Settings.auto_update`. Emits `update://available`
+// Manual checks query endpoints regardless of `Settings.auto_update`, except
+// for an isolated local build. Emits `update://available`
 // when a newer version exists. Plain comment: doc comments leak into bindings.ts.
 #[tauri::command]
 #[specta::specta]
 pub async fn update_check(app: AppHandle) -> AppResult<Option<UpdateInfo>> {
+    if is_local_build(&app.config().identifier) {
+        return Ok(None);
+    }
     let info = check(&app).await?.map(|u| info_from(&u));
     if let Some(info) = &info {
         let _ = UpdateAvailableEvent(info.clone()).emit(&app);
@@ -58,6 +61,7 @@ pub async fn update_install(
     state: State<'_, AppState>,
     on_event: Channel<TaskEvent>,
 ) -> AppResult<TaskId> {
+    ensure_updates_enabled(&app.config().identifier)?;
     let handle = app.clone();
     Ok(spawn_task(
         &app,
@@ -73,6 +77,9 @@ pub async fn update_install(
 /// off; otherwise emits `update://available` if a newer version exists.
 /// Errors (offline, blocked endpoints) are only logged.
 pub fn spawn_auto_check(app: &AppHandle) {
+    if is_local_build(&app.config().identifier) {
+        return;
+    }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let enabled = match app.try_state::<AppState>() {
@@ -119,7 +126,7 @@ async fn install(app: AppHandle, sink: Arc<crate::tasks::ChannelSink>) -> AppRes
             return Err(AppError::new(ErrorCode::Cancelled, "cancelled by user"));
         }
     };
-    sink.check_cancelled()?;
+    begin_install(sink.as_ref())?;
 
     sink.progress(0, None, "install");
     // Windows: launches the installer (passive mode) and exits the app; the
@@ -128,9 +135,37 @@ async fn install(app: AppHandle, sink: Arc<crate::tasks::ChannelSink>) -> AppRes
     app.restart();
 }
 
+// Serialize the final cancellation check with disabling controls before handing
+// the package to the installer, which cannot be stopped safely.
+fn begin_install(sink: &dyn ProgressSink) -> AppResult<()> {
+    sink.check_cancelled()?;
+    if let Some(control) = sink.task_control() {
+        control.begin_irreversible()?;
+    }
+    Ok(())
+}
+
 /// Returns `Ok(None)` when up to date. All endpoints failing is a `Network` error.
 async fn check(app: &AppHandle) -> AppResult<Option<Update>> {
+    if is_local_build(&app.config().identifier) {
+        return Ok(None);
+    }
     updater(app)?.check().await.map_err(|e| map_err(e, "check"))
+}
+
+// Only this private identifier opts out; normal release updater behavior stays intact.
+fn is_local_build(identifier: &str) -> bool {
+    identifier == "ru.dedseckms.mineup.preview"
+}
+
+fn ensure_updates_enabled(identifier: &str) -> AppResult<()> {
+    if is_local_build(identifier) {
+        return Err(AppError::new(
+            ErrorCode::Conflict,
+            "updates are disabled for the isolated local build",
+        ));
+    }
+    Ok(())
 }
 
 fn updater(app: &AppHandle) -> AppResult<Updater> {
@@ -190,6 +225,70 @@ fn info_from_parts(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_build_guard_only_disables_the_private_identifier() {
+        let local = "ru.dedseckms.mineup.preview";
+        assert!(is_local_build(local));
+        assert_eq!(
+            ensure_updates_enabled(local).unwrap_err().code,
+            ErrorCode::Conflict
+        );
+        for identifier in [
+            "ru.dedseckms.mineup",
+            "ru.dedseckms.mineup.preview.other",
+            "other.preview",
+        ] {
+            assert!(!is_local_build(identifier));
+            assert!(ensure_updates_enabled(identifier).is_ok());
+        }
+    }
+
+    struct InstallSink {
+        cancel: lc_runtime::CancelToken,
+        control: lc_runtime::TaskControl,
+    }
+
+    impl InstallSink {
+        fn new() -> Self {
+            let cancel = lc_runtime::CancelToken::new();
+            let control =
+                lc_runtime::TaskControl::new(cancel.clone(), false, true, Arc::new(|_| {}));
+            Self { cancel, control }
+        }
+    }
+
+    impl ProgressSink for InstallSink {
+        fn task_id(&self) -> TaskId {
+            TaskId::default()
+        }
+
+        fn emit(&self, _: TaskEvent) {}
+
+        fn cancel_token(&self) -> &lc_runtime::CancelToken {
+            &self.cancel
+        }
+
+        fn task_control(&self) -> Option<lc_runtime::TaskControl> {
+            Some(self.control.clone())
+        }
+    }
+
+    #[test]
+    fn installer_boundary_disables_cancellation() {
+        let sink = InstallSink::new();
+        begin_install(&sink).unwrap();
+        assert_eq!(sink.control.cancel().unwrap_err().code, ErrorCode::Conflict);
+        assert_eq!(sink.control.pause().unwrap_err().code, ErrorCode::Conflict);
+        assert!(!sink.cancel.is_cancelled());
+    }
+
+    #[test]
+    fn cancellation_before_installer_boundary_aborts_install() {
+        let sink = InstallSink::new();
+        sink.control.cancel().unwrap();
+        assert_eq!(begin_install(&sink).unwrap_err().code, ErrorCode::Cancelled);
+    }
 
     #[test]
     fn info_takes_date_from_manifest() {

@@ -154,6 +154,71 @@ export function segmentsOf(messages: SocialMessage[]): GroupSegment[] {
   return out;
 }
 
+/** One run of a message body: plain text, or a link worth clicking. */
+export type TextSegment =
+  | { kind: "text"; key: string; value: string }
+  | { kind: "link"; key: string; value: string; href: string };
+
+/**
+ * Trailing punctuation belongs to the sentence, not to the URL
+ * ("look at https://example.com." keeps the dot outside the link).
+ */
+function trimTail(tail: string): string {
+  let end = tail.length;
+  while (end > 0 && ".,;:!?'\"".includes(tail[end - 1] as string)) end -= 1;
+  // A closing bracket is part of the URL only when the URL opened it.
+  for (const [open, close] of [
+    ["(", ")"],
+    ["[", "]"],
+  ] as const) {
+    for (let guard = 0; guard < tail.length; guard += 1) {
+      const head = tail.slice(0, end);
+      if (!head.endsWith(close)) break;
+      const opened = head.split(open).length - 1;
+      const closed = head.split(close).length - 1;
+      if (opened >= closed) break;
+      end -= 1;
+    }
+  }
+  return tail.slice(0, end);
+}
+
+/** `www.` has no scheme in the text, but browsers and opener need one. */
+function hrefOf(url: string): string {
+  return /^www\./i.test(url) ? `https://${url}` : url;
+}
+
+// A scheme is required, so plain "example.com" stays ordinary text; the body
+// stops at whitespace or at a character that cannot appear unescaped in a URL.
+const LINK_PATTERN = /(?:https?:\/\/|www\.)[^\s<>"'`]+/gi;
+
+/** Splits a message body into plain text and clickable http(s) links. */
+export function splitLinks(text: string): TextSegment[] {
+  const out: TextSegment[] = [];
+  let cursor = 0;
+  for (const match of text.matchAll(LINK_PATTERN)) {
+    const start = match.index;
+    const label = trimTail(match[0]);
+    if (label.length === 0) continue;
+    if (start > cursor)
+      out.push({
+        kind: "text",
+        key: `text-${cursor}`,
+        value: text.slice(cursor, start),
+      });
+    out.push({
+      kind: "link",
+      key: `link-${start}`,
+      value: text.slice(start, start + label.length),
+      href: hrefOf(label),
+    });
+    cursor = start + label.length;
+  }
+  if (cursor < text.length)
+    out.push({ kind: "text", key: `text-${cursor}`, value: text.slice(cursor) });
+  return out;
+}
+
 export function previewOf(message: SocialMessage | null): Preview | null {
   if (!message) return null;
   if (message.deleted)

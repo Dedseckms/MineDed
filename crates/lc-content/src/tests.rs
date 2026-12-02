@@ -1738,3 +1738,113 @@ async fn manual_downloads_are_reported_until_the_pack_is_complete() {
     .unwrap();
     assert!(e.svc.manual_downloads(&inst.id).await.unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn pinned_update_preview_and_direct_install_refuse_changes_until_unpinned() {
+    let e = env();
+    let id = e.add_instance("1.21.1", LoaderKind::Fabric);
+    e.project("pinned", "pinned", "mod");
+    let v1 = e.mr_version("pinned", "pin1", "old.jar", &["fabric"], &[]);
+    let v2 = e.mr_version("pinned", "pin2", "new.jar", &["fabric"], &[]);
+    e.versions("pinned", "pinned", &[v2, v1]);
+    let mut old = mr_pick("pinned");
+    old.version_id = Some("pin1".into());
+    let plan = e.svc.resolve(id, vec![old]).await.unwrap();
+    e.svc.install(id, plan, &NullSink::default()).await.unwrap();
+    let preview = e.svc.resolve(id, vec![mr_pick("pinned")]).await.unwrap();
+    assert_eq!(preview.install[0].version_id, "pin2");
+    let files = e.svc.list(id).await.unwrap();
+    crate::pins::set(&e.inst.paths, id, "old.jar", true, &files)
+        .await
+        .unwrap();
+    let game = e.inst.game_dir(id);
+    std::fs::create_dir_all(game.join("saves/world")).unwrap();
+    let world = game.join("saves/world/level.dat");
+    std::fs::write(&world, b"world survives").unwrap();
+    assert_eq!(
+        e.svc
+            .resolve(id, vec![mr_pick("pinned")])
+            .await
+            .unwrap_err()
+            .code,
+        ErrorCode::Conflict
+    );
+    assert_eq!(
+        e.svc
+            .install(id, preview.clone(), &NullSink::default())
+            .await
+            .unwrap_err()
+            .code,
+        ErrorCode::Conflict
+    );
+    assert!(game.join("mods/old.jar").exists());
+    assert!(!game.join("mods/new.jar").exists());
+    assert_eq!(std::fs::read(&world).unwrap(), b"world survives");
+    let source = e._dir.path().join("old.jar");
+    std::fs::write(&source, b"replacement").unwrap();
+    assert_eq!(
+        e.svc
+            .add_local(
+                id,
+                ContentKind::Mod,
+                vec![source.to_string_lossy().into_owned()]
+            )
+            .await
+            .unwrap_err()
+            .code,
+        ErrorCode::Conflict
+    );
+    crate::pins::set(&e.inst.paths, id, "old.jar", false, &files)
+        .await
+        .unwrap();
+    e.svc
+        .install(id, preview, &NullSink::default())
+        .await
+        .unwrap();
+    assert!(!game.join("mods/old.jar").exists());
+    assert!(game.join("mods/new.jar").exists());
+    assert_eq!(std::fs::read(world).unwrap(), b"world survives");
+}
+
+#[tokio::test]
+async fn automatic_backup_failure_prevents_install_and_preserves_world() {
+    let e = env();
+    let id = e.add_instance("1.21.1", LoaderKind::Fabric);
+    e.project("backup", "backup", "mod");
+    let version = e.mr_version("backup", "backup1", "new.jar", &["fabric"], &[]);
+    e.versions("backup", "backup", &[version]);
+    let plan = e.svc.resolve(id, vec![mr_pick("backup")]).await.unwrap();
+    let game = e.inst.game_dir(id);
+    std::fs::create_dir_all(game.join("saves/world")).unwrap();
+    let world = game.join("saves/world/level.dat");
+    std::fs::write(&world, b"keep world").unwrap();
+    let paths = e.inst.paths.clone();
+    std::fs::write(paths.backups(), b"blocked backup destination").unwrap();
+    assert!(crate::install_with_backup(
+        paths.clone(),
+        &e.svc,
+        id,
+        plan.clone(),
+        Arc::new(NullSink::default())
+    )
+    .await
+    .is_err());
+    assert!(!game.join("mods/new.jar").exists());
+    assert_eq!(std::fs::read(&world).unwrap(), b"keep world");
+    std::fs::remove_file(paths.backups()).unwrap();
+    crate::install_with_backup(
+        paths.clone(),
+        &e.svc,
+        id,
+        plan,
+        Arc::new(NullSink::default()),
+    )
+    .await
+    .unwrap();
+    assert!(game.join("mods/new.jar").exists());
+    assert_eq!(std::fs::read(world).unwrap(), b"keep world");
+    assert_eq!(
+        lc_core::maintenance::backup_list(&paths, id).unwrap().len(),
+        1
+    );
+}

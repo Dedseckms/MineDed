@@ -1,8 +1,10 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useShallow } from "zustand/react/shallow";
+import { useMutation } from "@tanstack/react-query";
 
 import type { Instance } from "../../bindings";
+import { api, unwrap } from "../../api/client";
 import { useDeleteInstance, useGameDir, useInstances } from "../../api/queries";
 import { Button } from "../../components/ui/Button";
 import { Card, CardList } from "../../components/ui/Card";
@@ -20,6 +22,7 @@ import { CreateInstanceDialog } from "./CreateInstanceDialog";
 import { ImportDialog } from "./ImportDialog";
 import { InstanceSettingsDialog } from "./InstanceSettingsDialog";
 import { ModpackCatalog } from "./ModpackCatalog";
+import { BackupsDialog } from "./BackupsDialog";
 
 function GameDirRow({ id }: { id: string }) {
   const { t } = useTranslation();
@@ -55,11 +58,13 @@ function InstanceCard({
   onSettings,
   onClone,
   onDelete,
+  onBackup,
 }: {
   instance: Instance;
   onSettings: () => void;
   onClone: () => void;
   onDelete: () => void;
+  onBackup: () => void;
 }) {
   const { t, i18n } = useTranslation();
   const go = useNavStore((s) => s.go);
@@ -67,6 +72,9 @@ function InstanceCard({
   const showInstance = useNavStore((s) => s.showInstance);
   const state = useGameStore((s) => s.runs[instance.id]?.state);
   const [showDir, setShowDir] = useState(false);
+  const openFolder = useMutation({
+    mutationFn: async () => unwrap(await api.instanceOpenDir(instance.id, null)),
+  });
   const hours = Math.floor(instance.playtimeSec / 3600);
 
   return (
@@ -74,7 +82,11 @@ function InstanceCard({
       <div className="flex items-start justify-between gap-4">
         <div className="min-w-0">
           <h3 className="truncate font-semibold">
-            <button type="button" className="cursor-pointer truncate hover:underline" onClick={() => showInstance(instance.id)}>
+            <button
+              type="button"
+              className="cursor-pointer truncate hover:underline"
+              onClick={() => showInstance(instance.id)}
+            >
               {instance.name}
             </button>
           </h3>
@@ -114,14 +126,20 @@ function InstanceCard({
         <Button size="sm" variant="ghost" icon={<Icon name="copy" />} onClick={onClone}>
           {t("instances.clone")}
         </Button>
+        <Button size="sm" variant="ghost" icon={<Icon name="shield" />} disabled={isActive(state)} onClick={onBackup}>
+          {t("backups.button")}
+        </Button>
         <Button
           size="sm"
           variant="ghost"
           icon={<Icon name="folder" />}
-          aria-expanded={showDir}
-          onClick={() => setShowDir((v) => !v)}
+          loading={openFolder.isPending}
+          onClick={() => openFolder.mutate()}
         >
           {t("instances.folder")}
+        </Button>
+        <Button size="sm" variant="ghost" aria-expanded={showDir} onClick={() => setShowDir((v) => !v)}>
+          {t("instances.showPath")}
         </Button>
         <Button
           size="sm"
@@ -134,6 +152,7 @@ function InstanceCard({
           {t("common.delete")}
         </Button>
       </div>
+      {openFolder.error ? <ErrorMessage error={openFolder.error} className="mt-3" /> : null}
       {showDir ? <GameDirRow id={instance.id} /> : null}
     </Card>
   );
@@ -155,6 +174,7 @@ function InstanceLibrary() {
   const [editing, setEditing] = useState<Instance | null>(null);
   const [cloning, setCloning] = useState<Instance | null>(null);
   const [deleting, setDeleting] = useState<Instance | null>(null);
+  const [backupInstance, setBackupInstance] = useState<Instance | null>(null);
   const tab = useNavStore((s) => s.libraryTab);
   const setTab = useNavStore((s) => s.setLibraryTab);
   const pending = useTaskStore(
@@ -185,7 +205,10 @@ function InstanceLibrary() {
         onChange={setTab}
         ariaLabel={t("instances.tabs.label")}
         idPrefix="library-tab"
-        tabs={LIBRARY_TABS.map((v) => ({ value: v, label: t(`instances.tabs.${v}`) }))}
+        tabs={LIBRARY_TABS.map((v) => ({
+          value: v,
+          label: t(`instances.tabs.${v}`),
+        }))}
       />
 
       {pending.map((task) => (
@@ -216,6 +239,7 @@ function InstanceLibrary() {
               instance={inst}
               onSettings={() => setEditing(inst)}
               onClone={() => setCloning(inst)}
+              onBackup={() => setBackupInstance(inst)}
               onDelete={() => {
                 del.reset();
                 setDeleting(inst);
@@ -226,6 +250,7 @@ function InstanceLibrary() {
       )}
 
       <CreateInstanceDialog open={creating} onClose={() => setCreating(false)} />
+      <BackupsDialog instance={backupInstance} onClose={() => setBackupInstance(null)} />
       <ImportDialog open={importing} onClose={() => setImporting(false)} />
       <InstanceSettingsDialog instance={editingFresh} onClose={() => setEditing(null)} />
       <CloneInstanceDialog source={cloning} onClose={() => setCloning(null)} />

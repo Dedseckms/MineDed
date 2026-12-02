@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import type { TaskSummary } from "../bindings";
 
 import { GAME_LOG_LIMIT, isActive, useGameStore } from "./gameStore";
 import { useNavStore } from "./navStore";
@@ -40,7 +41,9 @@ describe("taskStore", () => {
       total: null,
       stage: "",
     });
-    useTaskStore.getState().syncSummaries([row(newer), row(newest), row(older)].sort((a, b) => a.id.localeCompare(b.id)));
+    useTaskStore
+      .getState()
+      .syncSummaries([row(newer), row(newest), row(older)].sort((a, b) => a.id.localeCompare(b.id)));
     expect(ids()).toEqual([newest, newer, older]);
     const { firstSeen } = useTaskStore.getState();
     expect(firstSeen[older]).toBeLessThan(firstSeen[newer] ?? -1);
@@ -50,12 +53,55 @@ describe("taskStore", () => {
   it("syncs summaries and dismisses finished tasks", () => {
     const s = useTaskStore.getState();
     s.syncSummaries([
-      { id: "a", kind: "javaInstall", titleKey: "tasks.javaInstall", status: "succeeded", done: 1, total: 1, stage: "" },
+      {
+        id: "a",
+        kind: "javaInstall",
+        titleKey: "tasks.javaInstall",
+        status: "succeeded",
+        done: 1,
+        total: 1,
+        stage: "",
+      },
       { id: "b", kind: "launch", titleKey: "tasks.launch", status: "running", done: 0, total: null, stage: "" },
     ]);
     expect(selectVisibleTasks(useTaskStore.getState()).map((t) => t.id)).toEqual(["b", "a"]);
     useTaskStore.getState().dismissFinished();
     expect(selectVisibleTasks(useTaskStore.getState()).map((t) => t.id)).toEqual(["b"]);
+    expect(selectRunningCount(useTaskStore.getState())).toBe(1);
+  });
+
+  it("keeps newer controls when an in-flight tasks-list response arrives late", async () => {
+    const store = useTaskStore.getState();
+    store.applyEvent({ type: "started", id: "controlled", kind: "launch", titleKey: "tasks.launch" });
+    const stale: TaskSummary = {
+      id: "controlled",
+      kind: "launch",
+      titleKey: "tasks.launch",
+      status: "running",
+      done: 0,
+      total: null,
+      stage: "",
+      controlRevision: 0,
+      canCancel: true,
+    };
+    let deliver = () => {};
+    const query = new Promise<void>((resolve) => {
+      deliver = () => {
+        store.syncSummaries([stale]);
+        resolve();
+      };
+    });
+    store.syncSummaries([{ ...stale, status: "paused", controlRevision: 2, canCancel: false }]);
+    expect(useTaskStore.getState().tasks.controlled?.status).toBe("paused");
+    deliver();
+    await query;
+    expect(useTaskStore.getState().tasks.controlled).toMatchObject({
+      status: "paused",
+      controlRevision: 2,
+      canCancel: false,
+    });
+    store.dismissFinished();
+    expect(selectVisibleTasks(useTaskStore.getState()).map((task) => task.id)).toContain("controlled");
     expect(selectRunningCount(useTaskStore.getState())).toBe(1);
   });
 });

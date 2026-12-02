@@ -435,7 +435,7 @@ impl JavaService {
                 .detail("major", major.to_string())
             })?;
         valid_component(&component)?;
-        sink.check_cancelled()?;
+        sink.checkpoint().await?;
 
         let murl = parse_url(&build.manifest.url)?;
         let bytes = self.dl.get_bytes(&murl, ResourceKind::JavaRuntime).await?;
@@ -465,7 +465,7 @@ impl JavaService {
             stage: "stages.java",
         };
         self.dl.fetch_many(plan.downloads, &staged).await?;
-        sink.check_cancelled()?;
+        sink.checkpoint().await?;
         apply_permissions_and_links(&plan.executables, &plan.links).await?;
 
         let java = root.join("bin").join(exe_name());

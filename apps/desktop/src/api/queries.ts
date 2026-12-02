@@ -218,6 +218,34 @@ export function useCancelTask() {
   });
 }
 
+export function usePauseTask() {
+  return useMutation({ mutationFn: async (id: TaskId) => unwrap(await api.taskPause(id)) });
+}
+
+export function useResumeTask() {
+  return useMutation({ mutationFn: async (id: TaskId) => unwrap(await api.taskResume(id)) });
+}
+
+export function useRemoveTask() {
+  const dismiss = useTaskStore((s) => s.dismissTask);
+  return useMutation({
+    mutationFn: async (id: TaskId) => unwrap(await api.taskRemove(id)),
+    onSuccess: (_result, id) => dismiss(id),
+  });
+}
+
+export function useContentPins(instance: InstanceId) {
+  return useQuery({ queryKey: ["contentPins", instance], queryFn: async () => unwrap(await api.contentPins(instance)) });
+}
+
+export function useSetContentPinned(instance: InstanceId) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (value: { fileName: string; pinned: boolean }) => unwrap(await api.contentSetPinned(instance, value.fileName, value.pinned)),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["contentPins", instance] }),
+  });
+}
+
 export function useYggdrasilRegister() {
   const qc = useQueryClient();
   return useMutation({

@@ -12,6 +12,14 @@ use crate::tasks::spawn_task;
 
 #[tauri::command]
 #[specta::specta]
+pub async fn vpn_diagnose(
+    state: State<'_, AppState>,
+) -> AppResult<lc_types::maintenance::ConnectionReport> {
+    state.vpn.diagnose().await
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn vpn_state(state: State<'_, AppState>) -> AppResult<VpnState> {
     state.vpn.state().await
 }

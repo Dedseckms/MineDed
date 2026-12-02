@@ -57,6 +57,11 @@ impl Paths {
         self.root.join("cache")
     }
 
+    /// User-managed restore points, separate from disposable cache.
+    pub fn backups(&self) -> PathBuf {
+        self.root.join("backups")
+    }
+
     pub fn logs(&self) -> PathBuf {
         self.root.join("logs")
     }

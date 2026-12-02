@@ -38,3 +38,7 @@ Thumbs.db
 /site/google*.html
 /site/yandex_*.html
 /.telegram.env
+
+# Unrelated local projects and scratch files
+/epps/
+/mods bug.png

@@ -1,3 +1,4 @@
+import { isTaskActive } from "../../lib/tasks";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -68,7 +69,7 @@ export function InstallPlanDialog({
   const warning = plan && request ? shaderWarning(plan, installed, instance.loader.kind, request.shaders) : "none";
   const shaderLoader = shaderLoaderFor(instance.loader.kind);
   const picked = new Set(request?.picks.map((p) => p.projectId) ?? []);
-  const running = task?.status === "running" || install.isPending;
+  const running = isTaskActive(task) || install.isPending;
   const done = task?.status === "succeeded";
 
   return (
@@ -111,12 +112,17 @@ export function InstallPlanDialog({
       ) : plan ? (
         <div className="flex flex-col gap-4 text-sm">
           {warning !== "none" ? (
-            <div role="status" className="flex gap-2 rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-warning">
+            <div
+              role="status"
+              className="flex gap-2 rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-warning"
+            >
               <Icon name="alert" className="mt-0.5 size-4 shrink-0" />
               <span>
                 {warning === "vanilla"
                   ? t("content.shaders.vanillaWarning")
-                  : t("content.shaders.missingLoader", { loader: t(`content.shaders.loaderName.${shaderLoader ?? "iris"}`) })}
+                  : t("content.shaders.missingLoader", {
+                      loader: t(`content.shaders.loaderName.${shaderLoader ?? "iris"}`),
+                    })}
               </span>
             </div>
           ) : null}
@@ -126,7 +132,10 @@ export function InstallPlanDialog({
               <h3 className="font-medium text-danger">{t("content.plan.conflicts")}</h3>
               <ul className="flex flex-col gap-1">
                 {plan.conflicts.map((c) => (
-                  <li key={`${c.projectId}-${c.withProjectId}`} className="rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-danger">
+                  <li
+                    key={`${c.projectId}-${c.withProjectId}`}
+                    className="rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-danger"
+                  >
                     {t("content.plan.conflict", { a: title(c.projectId), b: title(c.withProjectId) })}
                   </li>
                 ))}
@@ -139,19 +148,31 @@ export function InstallPlanDialog({
             <section className="flex flex-col gap-2">
               <h3 className="font-medium">{t("content.plan.toInstall")}</h3>
               <ul className="flex flex-col divide-y divide-border rounded-lg border border-border">
-                {plan.install.map((v) => (
-                  <li key={v.versionId} className="flex items-center gap-3 px-3 py-2">
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate font-medium">{title(v.projectId)}</p>
-                      <p className="truncate text-xs text-muted">
-                        {v.versionNumber} · {v.fileName}
-                      </p>
-                    </div>
-                    {!picked.has(v.projectId) ? <Badge tone="info">{t("content.plan.dependency")}</Badge> : null}
-                    <span className="shrink-0 text-xs text-muted tabular-nums">{formatBytes(v.size)}</span>
-                  </li>
-                ))}
+                {plan.install.map((v) => {
+                  const previous = installed.find((item) => item.source === v.source && item.projectId === v.projectId);
+                  return (
+                    <li key={v.versionId} className="flex items-center gap-3 px-3 py-2">
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate font-medium">{title(v.projectId)}</p>
+                        <p className="truncate text-xs text-muted">
+                          {previous
+                            ? t(
+                                previous.versionId === v.versionId
+                                  ? "content.plan.reinstallVersion"
+                                  : "content.plan.changeVersion",
+                                { from: previous.versionNumber ?? previous.fileName, to: v.versionNumber },
+                              )
+                            : t("content.plan.addVersion", { version: v.versionNumber })}{" "}
+                          · {v.fileName}
+                        </p>
+                      </div>
+                      {!picked.has(v.projectId) ? <Badge tone="info">{t("content.plan.dependency")}</Badge> : null}
+                      <span className="shrink-0 text-xs text-muted tabular-nums">{formatBytes(v.size)}</span>
+                    </li>
+                  );
+                })}
               </ul>
+              <p className="text-xs text-muted">{t("content.plan.backupHint")}</p>
             </section>
           ) : null}
 

@@ -171,6 +171,10 @@ impl ProgressSink for StageSink<'_> {
     fn cancel_token(&self) -> &CancelToken {
         self.inner.cancel_token()
     }
+
+    fn task_control(&self) -> Option<lc_runtime::TaskControl> {
+        self.inner.task_control()
+    }
 }
 
 #[cfg(test)]

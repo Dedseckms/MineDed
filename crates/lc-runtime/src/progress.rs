@@ -10,6 +10,24 @@ pub trait ProgressSink: Send + Sync {
     fn emit(&self, event: TaskEvent);
     fn cancel_token(&self) -> &CancelToken;
 
+    /// Optional task-wide control, forwarded by stage wrappers but not batch workers.
+    fn task_control(&self) -> Option<crate::TaskControl> {
+        None
+    }
+
+    /// A safe async pause boundary. Synchronous work retains cancellation-only checks.
+    fn checkpoint(
+        &self,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = AppResult<()>> + Send + '_>> {
+        Box::pin(async move {
+            self.check_cancelled()?;
+            if let Some(control) = self.task_control() {
+                control.checkpoint().await?;
+            }
+            Ok(())
+        })
+    }
+
     fn progress(&self, done: u64, total: Option<u64>, stage: &str) {
         self.emit(TaskEvent::Progress {
             id: self.task_id(),

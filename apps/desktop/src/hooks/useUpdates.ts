@@ -1,3 +1,4 @@
+import { isTaskActive } from "../lib/tasks";
 import { useMutation } from "@tanstack/react-query";
 import { useEffect } from "react";
 
@@ -73,7 +74,7 @@ export function useInstallUpdate() {
     start.mutate(undefined, {
       onSuccess: (id) => useUpdateStore.getState().setInstallTask(id),
     });
-  const running = start.isPending || task?.status === "running";
+  const running = start.isPending || isTaskActive(task);
   return {
     install,
     running,
