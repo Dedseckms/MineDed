@@ -49,7 +49,7 @@ export function RoomChat() {
                 <time dateTime={m.sentAt}>{chatTime(m.sentAt)}</time>
                 {m.viaRelay ? <Badge tone="warning">{t("rooms.chat.viaRelay")}</Badge> : null}
               </span>
-              <span className={`rounded-lg px-3 py-1.5 text-sm break-words whitespace-pre-wrap ${own ? "bg-accent/15" : "bg-surface"}`}>
+              <span className={`selectable rounded-lg px-3 py-1.5 text-sm break-words whitespace-pre-wrap ${own ? "bg-accent/15" : "bg-surface"}`}>
                 <LinkedText text={m.text} />
               </span>
             </li>
