@@ -135,6 +135,7 @@ function PeerRow({ peer, canKick, onKick }: { peer: Peer; canKick: boolean; onKi
           <p className="truncate text-xs text-muted">
             {peer.rttMs !== null ? t("rooms.peers.rtt", { ms: peer.rttMs }) : t("rooms.peers.rttUnknown")}
           </p>
+          {peer.rttMs !== null && peer.rttMs > 200 ? <p className="text-xs text-warning">{t("rooms.peers.highLatency")}</p> : null}
         </div>
         <Badge tone={PATH_TONE[peer.path]}>
           <span title={t(`rooms.pathHint.${peer.path}`)}>{t(`rooms.path.${peer.path}`)}</span>
@@ -157,6 +158,7 @@ function PeersSection({ room }: { room: RoomState }) {
   const host = room.role === "host";
   return (
     <Section title={t("rooms.peers.title", { n: room.peers.length })}>
+      {room.peers.length ? <p className="mb-3 text-xs text-muted">{t("rooms.peers.pathSummary", { direct: room.peers.filter((peer) => peer.path === "direct").length, relay: room.peers.filter((peer) => peer.path === "relay").length, connecting: room.peers.filter((peer) => peer.path === "connecting").length })}</p> : null}
       {room.peers.length === 0 ? (
         <EmptyState icon="users" title={host ? t("rooms.peers.waiting") : t("rooms.peers.none")} />
       ) : (

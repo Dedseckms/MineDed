@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from "react";
+import { useMutation } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 
 import type { AppError, InstanceId, InstanceSig, RoomState } from "../../bindings";
+import { api, unwrap } from "../../api/client";
 import { autoAttachHostPack, useAttachRoomInstance, useDownloadHostPack, useInstances } from "../../api/queries";
 import { Button } from "../../components/ui/Button";
 import { Section } from "../../components/ui/Card";
 import { Icon } from "../../components/ui/Icon";
 import { Modal } from "../../components/ui/Modal";
-import { ErrorMessage } from "../../components/ui/feedback";
+import { Badge, ErrorMessage } from "../../components/ui/feedback";
 import { Select, Switch } from "../../components/ui/form";
 import { hostPackCandidates } from "../../lib/rooms";
 import { useHostPackStore } from "../../stores/hostPackStore";
@@ -22,6 +24,54 @@ function useSigLabel(sig: InstanceSig) {
     loader: `${t(`loader.${sig.loader}`)}${sig.loaderVersion ? ` ${sig.loaderVersion}` : ""}`,
     mc: sig.mc,
   });
+}
+
+function HostPackComparison({ sig }: { sig: InstanceSig }) {
+  const { t } = useTranslation();
+  const instances = useInstances();
+  const [picked, setPicked] = useState("");
+  const value = picked || instances.data?.[0]?.id || "";
+  const comparison = useMutation({ mutationFn: async (id: string) => unwrap(await api.instanceSignature(id)) });
+  return (
+    <div className="space-y-3 rounded-lg border border-border p-3">
+      <p className="text-sm font-medium">{t("rooms.comparison.title")}</p>
+      <div className="flex flex-wrap gap-2">
+        <Select
+          className="min-w-0 flex-1"
+          value={value}
+          aria-label={t("rooms.comparison.instance")}
+          disabled={comparison.isPending}
+          onChange={(event) => {
+            setPicked(event.target.value);
+            comparison.reset();
+          }}
+        >
+          {instances.data?.map((instance) => (
+            <option key={instance.id} value={instance.id}>
+              {instance.name}
+            </option>
+          ))}
+        </Select>
+        <Button size="sm" disabled={!value} loading={comparison.isPending} onClick={() => comparison.mutate(value)}>
+          {t("rooms.comparison.compare")}
+        </Button>
+      </div>
+      {comparison.data ? (
+        <ul className="space-y-2">
+          {(["mc", "loader", "loaderVersion", "modsHash"] as const).map((field) => (
+            <li key={field} className="flex items-center justify-between gap-3 text-xs">
+              <span>{t(`rooms.comparison.${field}`)}</span>
+              <Badge tone={comparison.data[field] === sig[field] ? "accent" : "warning"}>
+                {t(comparison.data[field] === sig[field] ? "rooms.comparison.same" : "rooms.comparison.different")}
+              </Badge>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      <p className="text-xs text-muted">{t("rooms.comparison.hint")}</p>
+      <ErrorMessage error={comparison.error} />
+    </div>
+  );
 }
 
 /** Secondary path: bind the room to an instance the user picks. */
@@ -148,6 +198,7 @@ export function HostPackSection({ room, sig }: { room: RoomState; sig: InstanceS
       <p className="text-sm" data-testid="host-pack-summary">
         {sigLabel}
       </p>
+      {phase !== "attached" ? <HostPackComparison sig={sig} /> : null}
       {phase === "attached" ? (
         <div className="flex flex-wrap items-center justify-between gap-3">
           <p className="text-sm text-muted" data-testid="host-pack-ready">
@@ -170,12 +221,19 @@ export function HostPackSection({ room, sig }: { room: RoomState; sig: InstanceS
         <div className="flex flex-col gap-3">
           <p className="text-sm text-muted">{t("rooms.pack.noMatch")}</p>
           <div className="flex flex-wrap gap-2">{downloadButton}</div>
+          <p className="text-xs text-muted">{t("rooms.comparison.separateCopy")}</p>
           {progress}
         </div>
       )}
       {phase !== "attached" ? (
         <div className="flex flex-col gap-2">
-          <Button size="sm" variant="ghost" className="w-fit" aria-expanded={manual} onClick={() => setManual((v) => !v)}>
+          <Button
+            size="sm"
+            variant="ghost"
+            className="w-fit"
+            aria-expanded={manual}
+            onClick={() => setManual((v) => !v)}
+          >
             {t("rooms.pack.manual")}
           </Button>
           {manual ? <ManualPick onAttached={onAttached} /> : null}

@@ -39,23 +39,28 @@ export function TaskProgress({ task, compact = false }: { task: TaskView; compac
 
   return (
     <div className="flex flex-col gap-2">
-      <div className="flex items-center justify-between gap-2">
-        <div className="min-w-0">
-          {!compact ? (
-            <p className="truncate text-sm font-medium">{label(task.titleKey, "tasks.generic")}</p>
-          ) : null}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="min-w-0 flex-1">
+          {!compact ? <p className="truncate text-sm font-medium">{label(task.titleKey, "tasks.generic")}</p> : null}
           <p className="truncate text-xs text-muted">
             {task.status === "running"
               ? label(stageKey(task.stage, i18n.exists.bind(i18n)), "stages.working")
               : t(`taskStatus.${task.status}`)}
           </p>
         </div>
-        <div className="flex shrink-0 items-center gap-2 text-xs text-muted tabular-nums">
+        <div className="flex max-w-full flex-wrap items-center justify-end gap-2 text-xs text-muted tabular-nums">
           {speed ? <span>{t("tasks.speed", { value: speed.value, unit: t(speed.unitKey) })}</span> : null}
           {fraction !== null && active ? <span>{Math.round(fraction * 100)}%</span> : null}
-          {task.status !== "running" ? <Badge tone={STATUS_TONE[task.status]}>{t(`taskStatus.${task.status}`)}</Badge> : null}
+          {task.status !== "running" ? (
+            <Badge tone={STATUS_TONE[task.status]}>{t(`taskStatus.${task.status}`)}</Badge>
+          ) : null}
           {active && task.canPause !== false && (task.status === "running" || task.status === "paused") ? (
-            <Button size="sm" variant="ghost" disabled={controlling} onClick={() => task.status === "paused" ? resume.mutate(task.id) : pause.mutate(task.id)}>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={controlling}
+              onClick={() => (task.status === "paused" ? resume.mutate(task.id) : pause.mutate(task.id))}
+            >
               {t(task.status === "paused" ? "tasks.resume" : "tasks.pause")}
             </Button>
           ) : null}
@@ -71,20 +76,37 @@ export function TaskProgress({ task, compact = false }: { task: TaskView; compac
               {t("tasks.cancel")}
             </Button>
           ) : null}
-          {!compact ? <Button size="sm" variant="ghost" loading={remove.isPending} disabled={controlling || (active && task.canCancel === false)} onClick={() => active ? setConfirmRemove(true) : remove.mutate(task.id)} aria-label={t("tasks.remove")}>
-            {t("tasks.remove")}
-          </Button> : null}
+          {!compact ? (
+            <Button
+              size="sm"
+              variant="ghost"
+              loading={remove.isPending}
+              disabled={controlling || (active && task.canCancel === false)}
+              onClick={() => (active ? setConfirmRemove(true) : remove.mutate(task.id))}
+              aria-label={t("tasks.remove")}
+            >
+              {t("tasks.remove")}
+            </Button>
+          ) : null}
         </div>
       </div>
-      {active ? (
-        <ProgressBar value={fraction} label={label(task.titleKey, "tasks.generic")} />
-      ) : null}
+      {active ? <ProgressBar value={fraction} label={label(task.titleKey, "tasks.generic")} /> : null}
       {task.status === "failed" && task.error ? <ErrorMessage error={task.error} /> : null}
       {cancel.error ? <ErrorMessage error={cancel.error} /> : null}
       {pause.error ? <ErrorMessage error={pause.error} /> : null}
       {resume.error ? <ErrorMessage error={resume.error} /> : null}
       {remove.error ? <ErrorMessage error={remove.error} /> : null}
-      <ConfirmDialog open={confirmRemove} title={t("tasks.removeActiveTitle")} message={t("tasks.removeActiveHint")} confirmLabel={t("tasks.stopAndRemove")} onCancel={() => setConfirmRemove(false)} onConfirm={() => { setConfirmRemove(false); remove.mutate(task.id); }} />
+      <ConfirmDialog
+        open={confirmRemove}
+        title={t("tasks.removeActiveTitle")}
+        message={t("tasks.removeActiveHint")}
+        confirmLabel={t("tasks.stopAndRemove")}
+        onCancel={() => setConfirmRemove(false)}
+        onConfirm={() => {
+          setConfirmRemove(false);
+          remove.mutate(task.id);
+        }}
+      />
     </div>
   );
 }

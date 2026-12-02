@@ -234,6 +234,18 @@ export function useRemoveTask() {
   });
 }
 
+export function useContentPins(instance: InstanceId) {
+  return useQuery({ queryKey: ["contentPins", instance], queryFn: async () => unwrap(await api.contentPins(instance)) });
+}
+
+export function useSetContentPinned(instance: InstanceId) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (value: { fileName: string; pinned: boolean }) => unwrap(await api.contentSetPinned(instance, value.fileName, value.pinned)),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["contentPins", instance] }),
+  });
+}
+
 export function useYggdrasilRegister() {
   const qc = useQueryClient();
   return useMutation({

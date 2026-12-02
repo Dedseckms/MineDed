@@ -49,6 +49,19 @@ function rowOf(fileName: string): ReturnType<typeof within> {
 }
 
 describe("installed content rows", () => {
+  it("persists a version pin and lets the user explicitly unpin the file", async () => {
+    await renderList([item({ fileName: "locked.jar", title: "Locked", updateAvailable: true })]);
+    const pin = await screen.findByRole("button", { name: "Pin Locked version" });
+    await waitFor(() => expect(pin.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(pin);
+    const unpin = await screen.findByRole("button", { name: "Unpin Locked" });
+    expect(unwrap(await api.contentPins(instance.id))).toContain("locked.jar");
+    expect(screen.getByText("Version pinned")).toBeTruthy();
+    await waitFor(() => expect(unpin.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(unpin);
+    await screen.findByRole("button", { name: "Pin Locked version" });
+    expect(unwrap(await api.contentPins(instance.id))).not.toContain("locked.jar");
+  });
   it("shows where each file came from", async () => {
     await renderList([
       item({ fileName: "a.jar", source: "modrinth", projectId: "AANobbMI" }),

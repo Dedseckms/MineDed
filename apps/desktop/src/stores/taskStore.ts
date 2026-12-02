@@ -40,14 +40,18 @@ const initial = { tasks: {}, firstSeen: {}, nextSeq: 0, order: [], dismissed: {}
 export const useTaskStore = create<TaskState>()((set) => ({
   ...initial,
   applyEvent: (ev) =>
-    set((s) => s.dismissed[ev.id] ? s : ({
-      ...see(s, ev.id),
-      tasks: { ...s.tasks, [ev.id]: applyTaskEvent(s.tasks[ev.id], ev) },
-    })),
+    set((s) =>
+      s.dismissed[ev.id]
+        ? s
+        : {
+            ...see(s, ev.id),
+            tasks: { ...s.tasks, [ev.id]: applyTaskEvent(s.tasks[ev.id], ev) },
+          },
+    ),
   syncSummaries: (list) =>
     set((s) => {
       const tasks = { ...s.tasks };
-      let clock: Clock = s;
+      let clock: Clock = { firstSeen: s.firstSeen, nextSeq: s.nextSeq, order: s.order };
       // `tasks_list` order is meaningless (sorted by UUID); unknown tasks get
       // a sequence number in arrival order, known ones keep their position.
       for (const summary of list) {
@@ -63,11 +67,12 @@ export const useTaskStore = create<TaskState>()((set) => ({
       for (const id of s.order) if (s.tasks[id] && isTaskTerminal(s.tasks[id].status)) dismissed[id] = true;
       return { dismissed };
     }),
-  dismissTask: (id) => set((s) => {
-    const tasks = { ...s.tasks };
-    delete tasks[id];
-    return { tasks, order: s.order.filter((item) => item !== id), dismissed: { ...s.dismissed, [id]: true } };
-  }),
+  dismissTask: (id) =>
+    set((s) => {
+      const tasks = { ...s.tasks };
+      delete tasks[id];
+      return { tasks, order: s.order.filter((item) => item !== id), dismissed: { ...s.dismissed, [id]: true } };
+    }),
   reset: () => set(initial),
 }));
 

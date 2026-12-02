@@ -7,6 +7,7 @@
 import type {
   Account,
   AppError,
+  BackupInfo,
   ContentSourceKind,
   InstalledContent,
   LocalDepIssue,
@@ -32,6 +33,7 @@ import {
   validateSkinSource,
 } from "../lib/validation";
 import type { ContentAddLocal } from "../api/localContent";
+import { isTaskTerminal } from "../lib/tasks";
 import { LOCAL_EXTS, isLocalKind, pickLoaderVersion } from "../lib/content";
 import { fileName } from "../lib/path";
 import { type MockBus, mockBus } from "./bus";
@@ -98,6 +100,7 @@ interface Stage {
 interface MockTask {
   summary: TaskSummary;
   cancelled: boolean;
+  finished: Promise<void>;
 }
 
 function slug(name: string): string {
@@ -124,6 +127,10 @@ export function createMockBackend(opts: MockOptions = {}): Partial<Commands> {
   const runStates = new Map<InstanceId, RunState>();
   const logTimers = new Map<InstanceId, ReturnType<typeof setInterval>>();
   const tasks = new Map<string, MockTask>();
+  const backups = new Map<string, BackupInfo[]>();
+  const contentPins = new Map<string, Set<string>>();
+  const storagePlans = new Set<string>();
+  let storageSequence = 0;
   let seq = 0;
 
   const wait = () =>
@@ -166,9 +173,12 @@ export function createMockBackend(opts: MockOptions = {}): Partial<Commands> {
   ): string {
     seq += 1;
     const id = `task-${seq}`;
+    let resolveFinished = () => {};
+    const finished = new Promise<void>((resolve) => { resolveFinished = resolve; });
     const task: MockTask = {
       summary: { id, kind, titleKey, status: "running", done: 0, total: null, stage: "" },
       cancelled: false,
+      finished,
     };
     tasks.set(id, task);
     const send = (ev: TaskEvent) => {
@@ -184,6 +194,7 @@ export function createMockBackend(opts: MockOptions = {}): Partial<Commands> {
       };
       send({ type: "finished", id, error });
       notifyTasks();
+      resolveFinished();
     };
 
     send({ type: "started", id, kind, titleKey });
@@ -193,6 +204,7 @@ export function createMockBackend(opts: MockOptions = {}): Partial<Commands> {
     let done = 0;
     const step = () => {
       if (task.cancelled) return finish(appError("cancelled", "mock: cancelled"));
+      if (task.summary.status === "paused" || task.summary.status === "pausing") { setTimeout(step, tickMs); return; }
       const stage = stages[stageIdx];
       if (!stage) return finish(onSuccess());
       const total = stage.total;
@@ -411,7 +423,7 @@ export function createMockBackend(opts: MockOptions = {}): Partial<Commands> {
       // A cancelled/failed launch leaves the instance stopped.
       const watch = setInterval(() => {
         const t = tasks.get(taskId);
-        if (!t || t.summary.status === "running") return;
+        if (!t || !isTaskTerminal(t.summary.status)) return;
         clearInterval(watch);
         if (t.summary.status !== "succeeded") setRunState(id, "stopped");
       }, tickMs);
@@ -893,7 +905,75 @@ export function createMockBackend(opts: MockOptions = {}): Partial<Commands> {
       await wait();
       const t = tasks.get(id);
       if (!t) return notFound(`task ${id}`);
+      if (isTaskTerminal(t.summary.status)) return ok(null);
       t.cancelled = true;
+      t.summary.status = "cancelling";
+      notifyTasks();
+      return ok(null);
+    },
+
+    taskPause: async (id) => {
+      const task = tasks.get(id);
+      if (!task) return notFound(`task ${id}`);
+      if (isTaskTerminal(task.summary.status) || task.summary.status === "cancelling" || task.summary.canPause === false) return fail(appError("conflict", "task cannot pause"));
+      task.summary.status = "paused";
+      notifyTasks();
+      return ok(null);
+    },
+    taskResume: async (id) => {
+      const task = tasks.get(id);
+      if (!task) return notFound(`task ${id}`);
+      if (isTaskTerminal(task.summary.status) || task.summary.status === "cancelling") return fail(appError("conflict", "task cannot resume"));
+      task.summary.status = "running";
+      notifyTasks();
+      return ok(null);
+    },
+    taskRemove: async (id) => {
+      const task = tasks.get(id);
+      if (!task) return notFound(`task ${id}`);
+      if (!isTaskTerminal(task.summary.status)) {
+        if (task.summary.canCancel === false) return fail(appError("conflict", "task cannot cancel"));
+        task.cancelled = true;
+        task.summary.status = "cancelling";
+        notifyTasks();
+        await task.finished;
+      }
+      tasks.delete(id);
+      notifyTasks();
+      return ok(null);
+    },
+
+    instanceBackups: async (id) => findInstance(id) ? ok(structuredClone(backups.get(id) ?? [])) : notFound(`instance ${id}`),
+    instanceBackupCreate: async (id, scope, channel) => {
+      if (!findInstance(id)) return notFound(`instance ${id}`);
+      const task = runTask("instanceExport", "tasks.backupCreate", channel, [{ stage: "stages.copy", total: 4096 }], () => {
+        backups.set(id, [...(backups.get(id) ?? []), { id: `backup-${seq}`, scope, createdAt: new Date().toISOString(), files: 2, bytes: 4096 }]);
+        return null;
+      });
+      return ok(task);
+    },
+    instanceBackupRestore: async (id, backupId, channel) => {
+      if (!backups.get(id)?.some((backup) => backup.id === backupId)) return notFound(`backup ${backupId}`);
+      return ok(runTask("instanceImport", "tasks.backupRestore", channel, [{ stage: "stages.copy", total: 4096 }], () => null));
+    },
+    instanceDiagnose: async (id) => findInstance(id) ? ok([]) : notFound(`instance ${id}`),
+    instanceDiagnosticsExport: async (id) => findInstance(id) ? ok("MineDed diagnostics\nUser path: [REDACTED]\nNo crash report available.") : notFound(`instance ${id}`),
+    systemStorageScan: async () => {
+      const scanId = `scan-${++storageSequence}`;
+      storagePlans.add(scanId);
+      return ok({ scanId, categories: [{ id: "instances", bytes: 4096, files: 4, cleanable: false }, { id: "backups", bytes: 4096, files: 2, cleanable: false }, { id: "cache", bytes: 1024, files: 2, cleanable: true }, { id: "logs", bytes: 512, files: 1, cleanable: true }] });
+    },
+    systemStorageClean: async (scanId, categories, channel) => {
+      if (!storagePlans.delete(scanId)) return fail(appError("conflict", "cleanup plan is stale"));
+      if (!categories.length || categories.some((id) => id !== "cache" && id !== "logs")) return fail(appError("invalidInput", "protected category"));
+      return ok(runTask("instanceRepair", "tasks.storageClean", channel, [{ stage: "stages.working", total: 100 }], () => null));
+    },
+    contentPins: async (id) => findInstance(id) ? ok([...(contentPins.get(id) ?? [])]) : notFound(`instance ${id}`),
+    contentSetPinned: async (id, fileName, pinned) => {
+      if (!findInstance(id)) return notFound(`instance ${id}`);
+      const pins = contentPins.get(id) ?? new Set<string>();
+      if (pinned) pins.add(fileName); else pins.delete(fileName);
+      contentPins.set(id, pins);
       return ok(null);
     },
 

@@ -267,6 +267,26 @@ export function createNetMocks(ctx: NetMockContext): Partial<Commands> {
 
   return {
     // ---- VPN ----
+    vpnDiagnose: async () => {
+      await wait();
+      const state = snap();
+      const states: Record<string, string> = {
+        engine: state.running ? "ok" : "skipped",
+        controller: state.running ? "ok" : "skipped",
+        selectedNode: state.node ? "ok" : "warning",
+        dns: state.running && state.node ? "ok" : "skipped",
+        nodeDelay: state.running && state.node ? "ok" : "skipped",
+        tun: state.mode === "apps" && state.running ? "ok" : "skipped",
+        apps: state.mode === "apps" ? "ok" : "skipped",
+        sharing: "warning",
+      };
+      return ok({ checks: Object.entries(states).map(([id, status]) => ({ id, state: status, messageKey: `connectionDiagnostics.${id}.${status}`, latencyMs: id === "nodeDelay" && state.running ? state.latencyMs : null })) });
+    },
+    instanceSignature: async (id) => {
+      await wait();
+      const instance = ctx.findInstance(id);
+      return instance ? ok(sigOf(instance)) : err("notFound", `instance ${id}`);
+    },
     vpnState: async () => {
       await wait();
       return ok(snap());
