@@ -1,5 +1,6 @@
 //! Owner: mods. Includes modpack import/export and performance presets.
 
+use lc_runtime::ProgressSink;
 use lc_types::content::ManualDownload;
 use lc_types::content::{
     ContentFilter, ContentKind, ContentSourceKind, ContentVersion, ContentVersionRef,
@@ -12,7 +13,7 @@ use tauri::ipc::Channel;
 use tauri::{AppHandle, State};
 
 use crate::state::AppState;
-use crate::tasks::spawn_task;
+use crate::tasks::{spawn_exclusive_task, spawn_task};
 
 #[tauri::command]
 #[specta::specta]
@@ -41,7 +42,12 @@ pub async fn content_resolve(
     instance: InstanceId,
     picks: Vec<ContentVersionRef>,
 ) -> AppResult<ResolvePlan> {
-    state.content.resolve(instance, picks).await
+    state.instances.get(instance).await?;
+    let plan = state.content.resolve(instance, picks).await?;
+    let pins = lc_content::pins::list(&state.paths, instance).await?;
+    let installed = state.content.list(instance).await?;
+    lc_content::pins::check_versions(&pins, &installed, &plan.install)?;
+    Ok(plan)
 }
 
 #[tauri::command]
@@ -53,14 +59,51 @@ pub async fn content_install(
     plan: ResolvePlan,
     on_event: Channel<TaskEvent>,
 ) -> AppResult<TaskId> {
+    state.instances.get(instance).await?;
     let svc = state.content.clone();
-    Ok(spawn_task(
+    let paths = state.paths.clone();
+    let instances = state.instances.clone();
+    let launcher = state.launcher.clone();
+    Ok(spawn_exclusive_task(
         &app,
         &state.tasks,
         TaskKind::ContentInstall,
         "tasks.contentInstall",
         on_event,
-        move |sink| async move { svc.install(instance, plan, &*sink).await },
+        move |sink| async move {
+            instances.get(instance).await?;
+            if launcher.state(instance) != lc_types::instance::RunState::Stopped {
+                return Err(lc_types::AppError::new(
+                    lc_types::ErrorCode::Conflict,
+                    "stop the instance before changing content",
+                ));
+            }
+            sink.checkpoint().await?;
+            let pins = lc_content::pins::list(&paths, instance).await?;
+            let installed = svc.list(instance).await?;
+            lc_content::pins::check_versions(&pins, &installed, &plan.install)?;
+            if !plan.conflicts.is_empty() {
+                return Err(lc_types::AppError::new(
+                    lc_types::ErrorCode::Conflict,
+                    "resolve content conflicts before installing",
+                ));
+            }
+            if !plan.install.is_empty() {
+                let backup_sink = sink.clone();
+                tokio::task::spawn_blocking(move || {
+                    lc_core::maintenance::backup_create(
+                        &paths,
+                        instance,
+                        lc_types::maintenance::BackupScope::Assembly,
+                        &*backup_sink,
+                    )
+                })
+                .await
+                .map_err(|e| lc_types::AppError::internal(format!("backup task failed: {e}")))??;
+            }
+            sink.checkpoint().await?;
+            svc.install(instance, plan, &*sink).await
+        },
     ))
 }
 
@@ -71,6 +114,32 @@ pub async fn content_list(
     instance: InstanceId,
 ) -> AppResult<Vec<InstalledContent>> {
     state.content.list(instance).await
+}
+
+/// Returns the installed file names whose versions are pinned.
+#[tauri::command]
+#[specta::specta]
+pub async fn content_pins(
+    state: State<'_, AppState>,
+    instance: InstanceId,
+) -> AppResult<Vec<String>> {
+    state.instances.get(instance).await?;
+    lc_content::pins::list(&state.paths, instance).await
+}
+
+/// Sets a version pin on an existing managed content file.
+#[tauri::command]
+#[specta::specta]
+pub async fn content_set_pinned(
+    state: State<'_, AppState>,
+    instance: InstanceId,
+    file_name: String,
+    pinned: bool,
+) -> AppResult<()> {
+    let _access = state.tasks.data_access().await;
+    state.instances.get(instance).await?;
+    let installed = state.content.list(instance).await?;
+    lc_content::pins::set(&state.paths, instance, &file_name, pinned, &installed).await
 }
 
 /// Update badges and page slugs of the installed files (network bound; the
@@ -92,6 +161,8 @@ pub async fn content_set_enabled(
     file_name: String,
     enabled: bool,
 ) -> AppResult<()> {
+    let _access = state.tasks.data_access().await;
+    state.instances.get(instance).await?;
     state
         .content
         .set_enabled(instance, &file_name, enabled)
@@ -105,6 +176,8 @@ pub async fn content_remove(
     instance: InstanceId,
     file_name: String,
 ) -> AppResult<()> {
+    let _access = state.tasks.data_access().await;
+    state.instances.get(instance).await?;
     state.content.remove(instance, &file_name).await
 }
 
@@ -117,6 +190,8 @@ pub async fn content_add_local(
     kind: ContentKind,
     paths: Vec<String>,
 ) -> AppResult<Vec<InstalledContent>> {
+    let _access = state.tasks.data_access().await;
+    state.instances.get(instance).await?;
     state.content.add_local(instance, kind, paths).await
 }
 
@@ -139,14 +214,38 @@ pub async fn content_update_all(
     instance: InstanceId,
     on_event: Channel<TaskEvent>,
 ) -> AppResult<TaskId> {
+    state.instances.get(instance).await?;
     let svc = state.content.clone();
-    Ok(spawn_task(
+    let paths = state.paths.clone();
+    let launcher = state.launcher.clone();
+    Ok(spawn_exclusive_task(
         &app,
         &state.tasks,
         TaskKind::ContentUpdate,
         "tasks.contentUpdate",
         on_event,
-        move |sink| async move { svc.update_all(instance, &*sink).await },
+        move |sink| async move {
+            if launcher.state(instance) != lc_types::instance::RunState::Stopped {
+                return Err(lc_types::AppError::new(
+                    lc_types::ErrorCode::Conflict,
+                    "stop the instance before changing content",
+                ));
+            }
+            sink.checkpoint().await?;
+            let backup_sink = sink.clone();
+            tokio::task::spawn_blocking(move || {
+                lc_core::maintenance::backup_create(
+                    &paths,
+                    instance,
+                    lc_types::maintenance::BackupScope::Assembly,
+                    &*backup_sink,
+                )
+            })
+            .await
+            .map_err(|e| lc_types::AppError::internal(format!("backup task failed: {e}")))??;
+            sink.checkpoint().await?;
+            svc.update_all(instance, &*sink).await
+        },
     ))
 }
 

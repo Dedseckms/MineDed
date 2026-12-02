@@ -11,6 +11,7 @@ mod localdeps;
 mod modmeta;
 mod modrinth;
 mod packs;
+pub mod pins;
 mod presets;
 mod resolver;
 mod service;

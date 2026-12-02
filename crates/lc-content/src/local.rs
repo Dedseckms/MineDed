@@ -163,6 +163,7 @@ impl Inner {
             "content: add_local start ({kind:?}, {} file(s))",
             paths.len()
         );
+        let pinned = crate::pins::list(&self.paths, id).await?;
         let dest_dir = self.instances.game_dir(id).join(dir);
         let inst_dir = self.instance_dir(id);
 
@@ -173,6 +174,16 @@ impl Inner {
                 let mut items: Vec<Item> = Vec::new();
                 for p in &paths {
                     let it = validate(p, kind)?;
+                    if pinned
+                        .iter()
+                        .any(|name| name.eq_ignore_ascii_case(&it.name))
+                    {
+                        return Err(AppError::new(
+                            ErrorCode::Conflict,
+                            "pinned content cannot be replaced",
+                        )
+                        .detail("file", it.name));
+                    }
                     items.retain(|o| !o.name.eq_ignore_ascii_case(&it.name));
                     items.push(it);
                 }

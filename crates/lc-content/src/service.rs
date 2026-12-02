@@ -244,6 +244,25 @@ impl Inner {
             })
     }
 
+    async fn check_pins(&self, id: InstanceId, versions: &[ContentVersion]) -> AppResult<()> {
+        let pins = crate::pins::list(&self.paths, id).await?;
+        let idx = ContentIndex::load(&self.instance_dir(id)).await?;
+        for file in self.scan(&self.instances.game_dir(id)).await? {
+            if !pins.iter().any(|name| name == file.base()) {
+                continue;
+            }
+            let entry = idx.files.get(&file.key());
+            crate::pins::check_identity(
+                file.base(),
+                entry.map(|e| e.source).unwrap_or(ContentSourceKind::Local),
+                entry.map(|e| e.project_id.as_str()),
+                entry.map(|e| e.version_id.as_str()),
+                versions,
+            )?;
+        }
+        Ok(())
+    }
+
     /// Downloads `versions` into the instance, replacing older files of the same
     /// projects (keeping their disabled state) and updating the index.
     pub async fn install_versions(
@@ -252,6 +271,7 @@ impl Inner {
         versions: &[ContentVersion],
         sink: &dyn ProgressSink,
     ) -> AppResult<()> {
+        self.check_pins(id, versions).await?;
         let game = self.instances.game_dir(id);
         let inst_dir = self.instance_dir(id);
         let mut idx = ContentIndex::load(&inst_dir).await?;
@@ -268,7 +288,7 @@ impl Inner {
         let mut reqs = Vec::new();
         let mut jobs = Vec::new();
         for v in versions {
-            sink.check_cancelled()?;
+            sink.checkpoint().await?;
             if v.manual_download {
                 sink.log(&format!("manual download required: {}", v.file_name));
                 continue;
@@ -489,6 +509,7 @@ impl Inner {
         }
         let disk = self.disk_metas(inst, &game, &idx).await?;
         let mut plan = resolve(self, &target, &installed, &disk, picks, extra).await?;
+        self.check_pins(inst.id, &plan.install).await?;
         plan.manual.extend(manual);
         Ok(plan)
     }
