@@ -48,10 +48,6 @@ function createLazyMockApi(): Commands {
     get(_target, prop: string | symbol) {
       if (typeof prop === "symbol" || prop === "then") return undefined;
       return async (...args: unknown[]) => {
-        const preview = (import.meta.env.DEV || import.meta.env.MODE === "test") && typeof window !== "undefined"
-          && !("__TAURI_INTERNALS__" in window) && new URLSearchParams(window.location.search).get("preview") === "1";
-        if (preview && prop === "appVersion") return "1.7.0-preview";
-        if (preview && prop === "updateCheck") return { status: "ok", data: null };
         const target = (await get())[prop as keyof Commands] as (...a: unknown[]) => unknown;
         return target(...args);
       };
