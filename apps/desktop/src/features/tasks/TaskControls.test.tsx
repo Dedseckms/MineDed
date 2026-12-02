@@ -88,4 +88,24 @@ describe("Task controls", () => {
     expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
     expect(screen.getByRole("button", { name: "Remove task" }).hasAttribute("disabled")).toBe(true);
   });
+  it("offers resume while a bounded stage is still preparing to pause", () => {
+    const task: TaskView = {
+      id: "batch",
+      kind: "contentInstall",
+      titleKey: "tasks.contentInstall",
+      status: "pausing",
+      done: 1,
+      total: 4,
+      stage: "stages.download",
+      speedBps: null,
+      error: null,
+      log: [],
+      live: false,
+      canPause: true,
+      canCancel: true,
+    };
+    show(<TaskProgress task={task} />);
+    expect(screen.getByRole("button", { name: "Resume" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Pause" })).toBeNull();
+  });
 });

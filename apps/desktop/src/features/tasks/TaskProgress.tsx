@@ -54,14 +54,18 @@ export function TaskProgress({ task, compact = false }: { task: TaskView; compac
           {task.status !== "running" ? (
             <Badge tone={STATUS_TONE[task.status]}>{t(`taskStatus.${task.status}`)}</Badge>
           ) : null}
-          {active && task.canPause !== false && (task.status === "running" || task.status === "paused") ? (
+          {active &&
+          task.canPause !== false &&
+          (task.status === "running" || task.status === "paused" || task.status === "pausing") ? (
             <Button
               size="sm"
               variant="ghost"
               disabled={controlling}
-              onClick={() => (task.status === "paused" ? resume.mutate(task.id) : pause.mutate(task.id))}
+              onClick={() =>
+                task.status === "paused" || task.status === "pausing" ? resume.mutate(task.id) : pause.mutate(task.id)
+              }
             >
-              {t(task.status === "paused" ? "tasks.resume" : "tasks.pause")}
+              {t(task.status === "paused" || task.status === "pausing" ? "tasks.resume" : "tasks.pause")}
             </Button>
           ) : null}
           {active && task.canCancel !== false ? (

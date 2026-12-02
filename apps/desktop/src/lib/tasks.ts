@@ -30,6 +30,7 @@ export interface TaskView {
   live: boolean;
   canPause?: boolean;
   canCancel?: boolean;
+  controlRevision?: number;
 }
 
 function blank(id: string): TaskView {
@@ -45,6 +46,7 @@ function blank(id: string): TaskView {
     error: null,
     log: [],
     live: true,
+    controlRevision: 0,
   };
 }
 
@@ -56,10 +58,10 @@ export function statusFromError(error: AppError | null): TaskStatus {
 /** Applies one channel event. Events after `finished` are ignored. */
 export function applyTaskEvent(prev: TaskView | undefined, ev: TaskEvent): TaskView {
   const base = prev ?? blank(ev.id);
-  if (isTaskTerminal(base.status) && ev.type !== "started") return base;
+  if (isTaskTerminal(base.status)) return base;
   switch (ev.type) {
     case "started":
-      return { ...base, kind: ev.kind, titleKey: ev.titleKey, status: "running", live: true };
+      return { ...base, kind: ev.kind, titleKey: ev.titleKey, status: prev ? base.status : "running", live: true };
     case "progress":
       return {
         ...base,
@@ -74,7 +76,13 @@ export function applyTaskEvent(prev: TaskView | undefined, ev: TaskEvent): TaskV
       return { ...base, log: log.length > TASK_LOG_LIMIT ? log.slice(-TASK_LOG_LIMIT) : log };
     }
     case "finished":
-      return { ...base, status: statusFromError(ev.error), error: ev.error, speedBps: null };
+      return {
+        ...base,
+        status: statusFromError(ev.error),
+        error: ev.error,
+        speedBps: null,
+        controlRevision: (base.controlRevision ?? 0) + 1,
+      };
   }
 }
 
@@ -84,7 +92,16 @@ export function applyTaskEvent(prev: TaskView | undefined, ev: TaskEvent): TaskV
  */
 export function mergeSummary(prev: TaskView | undefined, s: TaskSummary): TaskView {
   const base = prev ?? { ...blank(s.id), live: false };
-  const next: TaskView = { ...base, kind: s.kind, titleKey: s.titleKey || base.titleKey, canPause: s.canPause ?? true, canCancel: s.canCancel ?? true };
+  const revision = s.controlRevision ?? 0;
+  if (prev && revision < (base.controlRevision ?? 0)) return base;
+  const next: TaskView = {
+    ...base,
+    kind: s.kind,
+    titleKey: s.titleKey || base.titleKey,
+    canPause: s.canPause ?? true,
+    canCancel: s.canCancel ?? true,
+    controlRevision: revision,
+  };
   if (isTaskTerminal(base.status)) return next; // already final locally
   if (isTaskTerminal(s.status)) {
     return { ...next, status: s.status, done: s.done, total: s.total, speedBps: null };

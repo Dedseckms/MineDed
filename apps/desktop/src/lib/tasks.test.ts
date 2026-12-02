@@ -1,7 +1,16 @@
 import { describe, expect, it } from "vitest";
 
 import type { TaskEvent, TaskSummary } from "../bindings";
-import { TASK_LOG_LIMIT, applyTaskEvent, formatSpeed, isTaskActive, isTaskTerminal, mergeSummary, progressFraction, taskFraction } from "./tasks";
+import {
+  TASK_LOG_LIMIT,
+  applyTaskEvent,
+  formatSpeed,
+  isTaskActive,
+  isTaskTerminal,
+  mergeSummary,
+  progressFraction,
+  taskFraction,
+} from "./tasks";
 
 describe("Task lifecycle predicates", () => {
   it("keeps running work active and only treats completed outcomes as terminal", () => {
@@ -16,7 +25,8 @@ describe("Task lifecycle predicates", () => {
   });
 });
 
-const run = (events: TaskEvent[]) => events.reduce(applyTaskEvent, undefined as ReturnType<typeof applyTaskEvent> | undefined);
+const run = (events: TaskEvent[]) =>
+  events.reduce(applyTaskEvent, undefined as ReturnType<typeof applyTaskEvent> | undefined);
 
 describe("TaskEvent → progress", () => {
   it("tracks started/progress/finished", () => {
@@ -97,8 +107,51 @@ describe("mergeSummary", () => {
   });
 
   it("creates a view for foreign tasks", () => {
-    expect(mergeSummary(undefined, summary({}))).toMatchObject({ live: false, done: 1, total: 10, stage: "stages.assets" });
+    expect(mergeSummary(undefined, summary({}))).toMatchObject({
+      live: false,
+      done: 1,
+      total: 10,
+      stage: "stages.assets",
+    });
   });
+
+  it("ignores an older running snapshot and its capabilities after a newer paused state", () => {
+    const live = run([{ type: "started", id: "a", kind: "launch", titleKey: "tasks.launch" }]);
+    const paused = mergeSummary(
+      live,
+      summary({ status: "paused", controlRevision: 4, canPause: true, canCancel: false }),
+    );
+    const stale = mergeSummary(
+      paused,
+      summary({ status: "running", controlRevision: 3, canPause: true, canCancel: true }),
+    );
+    expect(stale).toBe(paused);
+    expect(stale.status).toBe("paused");
+    expect(stale.canCancel).toBe(false);
+    const resumed = mergeSummary(stale, summary({ status: "running", controlRevision: 5, canCancel: false }));
+    expect(resumed.status).toBe("running");
+  });
+
+  it.each(["pausing", "paused", "cancelling"] as const)(
+    "keeps %s after a late Started event and still accepts Finished",
+    (status) => {
+      const controlled = mergeSummary(undefined, summary({ status, controlRevision: 2, canCancel: false }));
+      const started = applyTaskEvent(controlled, {
+        type: "started",
+        id: "a",
+        kind: "launch",
+        titleKey: "tasks.launch",
+      });
+      expect(started.status).toBe(status);
+      expect(started.controlRevision).toBe(2);
+      expect(started.canCancel).toBe(false);
+      const finished = applyTaskEvent(started, { type: "finished", id: "a", error: null });
+      expect(finished.status).toBe("succeeded");
+      expect(applyTaskEvent(finished, { type: "started", id: "a", kind: "launch", titleKey: "tasks.launch" })).toBe(
+        finished,
+      );
+    },
+  );
 
   it("does not regress live channel progress", () => {
     const live = run([{ type: "progress", id: "a", done: 8, total: 10, stage: "stages.client", speedBps: 1 }]);

@@ -1370,7 +1370,8 @@
     "restore": "Restore",
     "restoreTitle": "Restore the selected backup?",
     "restoreHint": "Current files in “{{scope}}” will be replaced. The other data type is untouched. Changes made after the backup date may be lost. Create a fresh separate backup first if you need to keep them.",
-    "restored": "Restore completed"
+    "restored": "Restore completed",
+    "capacityHint": "Backups use additional disk space and are not deleted automatically. Check free space before large updates."
   },
   "storage": {
     "title": "Storage",

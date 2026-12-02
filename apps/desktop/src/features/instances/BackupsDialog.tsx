@@ -47,6 +47,7 @@ function BackupContents({ instance, onClose }: { instance: Instance; onClose: ()
       footer={<Button onClick={onClose}>{t("common.close")}</Button>}
     >
       <p className="mb-4 text-sm text-muted">{t("backups.hint")}</p>
+    <p className="mb-4 text-xs text-muted">{t("backups.capacityHint")}</p>
       <Tabs<BackupScope>
         value={scope}
         onChange={setScope}

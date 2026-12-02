@@ -176,7 +176,7 @@ export function createMockBackend(opts: MockOptions = {}): Partial<Commands> {
     let resolveFinished = () => {};
     const finished = new Promise<void>((resolve) => { resolveFinished = resolve; });
     const task: MockTask = {
-      summary: { id, kind, titleKey, status: "running", done: 0, total: null, stage: "" },
+      summary: { id, kind, titleKey, status: "running", done: 0, total: null, stage: "", controlRevision: 0 },
       cancelled: false,
       finished,
     };
@@ -191,6 +191,7 @@ export function createMockBackend(opts: MockOptions = {}): Partial<Commands> {
       task.summary = {
         ...task.summary,
         status: error === null ? "succeeded" : error.code === "cancelled" ? "cancelled" : "failed",
+        controlRevision: (task.summary.controlRevision ?? 0) + 1,
       };
       send({ type: "finished", id, error });
       notifyTasks();
@@ -908,6 +909,7 @@ export function createMockBackend(opts: MockOptions = {}): Partial<Commands> {
       if (isTaskTerminal(t.summary.status)) return ok(null);
       t.cancelled = true;
       t.summary.status = "cancelling";
+      t.summary.controlRevision = (t.summary.controlRevision ?? 0) + 1;
       notifyTasks();
       return ok(null);
     },
@@ -917,6 +919,7 @@ export function createMockBackend(opts: MockOptions = {}): Partial<Commands> {
       if (!task) return notFound(`task ${id}`);
       if (isTaskTerminal(task.summary.status) || task.summary.status === "cancelling" || task.summary.canPause === false) return fail(appError("conflict", "task cannot pause"));
       task.summary.status = "paused";
+      task.summary.controlRevision = (task.summary.controlRevision ?? 0) + 1;
       notifyTasks();
       return ok(null);
     },
@@ -925,6 +928,7 @@ export function createMockBackend(opts: MockOptions = {}): Partial<Commands> {
       if (!task) return notFound(`task ${id}`);
       if (isTaskTerminal(task.summary.status) || task.summary.status === "cancelling") return fail(appError("conflict", "task cannot resume"));
       task.summary.status = "running";
+      task.summary.controlRevision = (task.summary.controlRevision ?? 0) + 1;
       notifyTasks();
       return ok(null);
     },
@@ -935,6 +939,7 @@ export function createMockBackend(opts: MockOptions = {}): Partial<Commands> {
         if (task.summary.canCancel === false) return fail(appError("conflict", "task cannot cancel"));
         task.cancelled = true;
         task.summary.status = "cancelling";
+      task.summary.controlRevision = (task.summary.controlRevision ?? 0) + 1;
         notifyTasks();
         await task.finished;
       }
