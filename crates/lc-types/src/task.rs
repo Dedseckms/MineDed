@@ -95,6 +95,10 @@ pub struct TaskSummary {
     #[serde(default = "enabled")]
     #[specta(optional)]
     pub can_cancel: bool,
+    /// Monotonic control revision, including terminal completion, for delayed IPC responses.
+    #[serde(default)]
+    #[specta(optional)]
+    pub control_revision: u64,
 }
 
 fn enabled() -> bool {

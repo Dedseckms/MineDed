@@ -115,6 +115,7 @@ impl TaskRegistry {
         entry.summary.status = snapshot.status;
         entry.summary.can_pause = snapshot.can_pause;
         entry.summary.can_cancel = snapshot.can_cancel;
+        entry.summary.control_revision = snapshot.revision;
     }
 
     fn update(&self, event: &TaskEvent) {
@@ -134,6 +135,8 @@ impl TaskRegistry {
                 entry.summary.stage.clone_from(stage);
             }
             TaskEvent::Finished { error, .. } => {
+                entry.revision += 1;
+                entry.summary.control_revision = entry.revision;
                 entry.summary.status = match error {
                     None => TaskStatus::Succeeded,
                     Some(e) if e.code == ErrorCode::Cancelled => TaskStatus::Cancelled,
@@ -228,6 +231,9 @@ where
     let id = TaskId::new();
     let cancel = CancelToken::new();
     let can_pause = !matches!(
+        title_key,
+        "tasks.backupCreate" | "tasks.backupRestore" | "tasks.storageClean"
+    ) && !matches!(
         kind,
         TaskKind::Launch | TaskKind::AppUpdate | TaskKind::AccountLogin | TaskKind::ChatTransfer
     );
@@ -254,6 +260,7 @@ where
             stage: String::new(),
             can_pause,
             can_cancel,
+            control_revision: 0,
         },
         control.clone(),
     );
