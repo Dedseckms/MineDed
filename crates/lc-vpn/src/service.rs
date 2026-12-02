@@ -17,6 +17,7 @@ use lc_runtime::{
     CancelToken, LaunchContributor, LaunchPlan, NullSink, Paths, ProgressSink, SettingsStore,
 };
 use lc_types::instance::{Instance, LaunchOpts};
+use lc_types::maintenance::{ConnectionCheck, ConnectionReport};
 use lc_types::vpn::{VpnAccess, VpnApp, VpnMode, VpnNode, VpnSource, VpnState};
 use lc_types::{AppError, AppResult, ErrorCode};
 use tokio::process::{Child, Command};
@@ -943,8 +944,129 @@ async fn supervise(
     }
 }
 
+fn diagnostic(id: &str, state: &str, latency_ms: Option<u32>) -> ConnectionCheck {
+    ConnectionCheck {
+        id: id.to_owned(),
+        state: state.to_owned(),
+        message_key: format!("connectionDiagnostics.{id}.{state}"),
+        latency_ms,
+    }
+}
+
 #[async_trait]
 impl VpnController for MihomoVpn {
+    async fn diagnose(&self) -> AppResult<ConnectionReport> {
+        // Take a short snapshot; never hold Shared across network waits. Reports contain
+        // only fixed localization keys, never errors, node names, hosts or credentials.
+        let (run, mode, selected, app_list) = {
+            let shared = self.shared();
+            let selected = Self::effective_selected(&shared).and_then(|name| {
+                shared.proxies.iter().find(|p| name_of(p) == name).map(|p| {
+                    (
+                        name,
+                        p.get("server")
+                            .and_then(serde_json::Value::as_str)
+                            .map(str::to_owned),
+                    )
+                })
+            });
+            (
+                shared.run.clone(),
+                shared.store.mode,
+                selected,
+                shared.store.apps.clone(),
+            )
+        };
+        let mut checks = vec![diagnostic(
+            "engine",
+            if run.is_some() { "ok" } else { "skipped" },
+            None,
+        )];
+        checks.push(diagnostic(
+            "selectedNode",
+            if selected.is_some() { "ok" } else { "warning" },
+            None,
+        ));
+        let apps_state = if mode != VpnMode::Apps {
+            "skipped"
+        } else if app_list.is_empty()
+            || apps::normalize(app_list.clone()).is_err()
+            || app_list
+                .iter()
+                .any(|a| a.path.as_ref().is_some_and(|p| !Path::new(p).is_file()))
+        {
+            "warning"
+        } else {
+            "ok"
+        };
+        checks.push(diagnostic("apps", apps_state, None));
+        // ICS/hotspot forwarding is not proven by a working local proxy or TUN.
+        // Keep this limitation explicit; never claim it works or change OS sharing.
+        checks.push(diagnostic(
+            "sharing",
+            if cfg!(windows) { "warning" } else { "skipped" },
+            None,
+        ));
+        let Some(run) = run else {
+            for id in ["controller", "dns", "nodeDelay", "tun"] {
+                checks.push(diagnostic(id, "skipped", None));
+            }
+            return Ok(ConnectionReport { checks });
+        };
+        let controller_ok = matches!(tokio::time::timeout(Duration::from_secs(3), run.controller.version()).await,
+            Ok(Ok(version)) if !version.is_empty());
+        checks.push(diagnostic(
+            "controller",
+            if controller_ok { "ok" } else { "failed" },
+            None,
+        ));
+        if !controller_ok {
+            for id in ["dns", "nodeDelay", "tun"] {
+                checks.push(diagnostic(id, "skipped", None));
+            }
+            return Ok(ConnectionReport { checks });
+        }
+        let tun_state = if mode == VpnMode::Apps {
+            match tokio::time::timeout(Duration::from_secs(3), run.controller.tun_enabled()).await {
+                Ok(Ok(true)) => "ok",
+                Ok(Ok(false)) => "failed",
+                _ => "warning",
+            }
+        } else {
+            "skipped"
+        };
+        checks.push(diagnostic("tun", tun_state, None));
+        if let Some((name, host)) = selected {
+            let dns = match host {
+                Some(host) => match tokio::time::timeout(
+                    Duration::from_secs(3),
+                    run.controller.resolves(&host),
+                )
+                .await
+                {
+                    Ok(Ok(true)) => "ok",
+                    Ok(Ok(false)) => "failed",
+                    _ => "warning",
+                },
+                None => "skipped",
+            };
+            checks.push(diagnostic("dns", dns, None));
+            let delay =
+                tokio::time::timeout(Duration::from_secs(7), run.controller.node_delay(&name))
+                    .await;
+            let ms = delay.ok().and_then(Result::ok).flatten();
+            checks.push(diagnostic(
+                "nodeDelay",
+                if ms.is_some() { "ok" } else { "failed" },
+                ms,
+            ));
+        } else {
+            checks.push(diagnostic("dns", "skipped", None));
+            checks.push(diagnostic("nodeDelay", "skipped", None));
+        }
+        Ok(ConnectionReport { checks })
+    }
+
     async fn state(&self) -> AppResult<VpnState> {
         Ok(Self::build_state(&self.shared()))
     }
@@ -1253,6 +1375,112 @@ mod tests {
 
     fn vpn(paths: &Paths) -> MihomoVpn {
         MihomoVpn::new(paths.clone(), Arc::new(StubDownloader))
+    }
+
+    #[tokio::test]
+    async fn diagnosis_is_read_only_layered_and_redacts_private_values() {
+        use axum::{routing::get, Json, Router};
+        let app = Router::new()
+            .route(
+                "/version",
+                get(|| async { Json(serde_json::json!({"version":"test"})) }),
+            )
+            .route(
+                "/configs",
+                get(|| async {
+                    Json(serde_json::json!({"tun":{"enable":false},"secret":"private-secret"}))
+                }),
+            )
+            .route(
+                "/dns/query",
+                get(|| async {
+                    Json(serde_json::json!({"Status":0,"Answer":[{"data":"10.0.0.1"}]}))
+                }),
+            )
+            .route(
+                "/proxies/{name}/delay",
+                get(|| async { Json(serde_json::json!({"delay":37})) }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let v = vpn(&tmp("diagnose"));
+        let controller = Controller::new(
+            v.inner.downloader.client(Route::Direct),
+            port,
+            "private-secret".into(),
+        )
+        .unwrap();
+        {
+            let mut s = v.shared();
+            s.store.mode = VpnMode::Apps;
+            s.proxies = vec![serde_json::json!({"name":"private-node","server":"private.example","type":"trojan","password":"private-password"}).as_object().unwrap().clone()];
+            s.run = Some(Running {
+                mixed_port: port,
+                controller_port: port,
+                secret: "private-secret".into(),
+                controller,
+                pid: None,
+                exe: PathBuf::new(),
+                tun: true,
+                stop_flag: None,
+                source: None,
+            });
+        }
+        let report = v.diagnose().await.unwrap();
+        let state = |id: &str| {
+            report
+                .checks
+                .iter()
+                .find(|c| c.id == id)
+                .unwrap()
+                .state
+                .as_str()
+        };
+        assert_eq!(state("controller"), "ok");
+        assert_eq!(state("dns"), "ok");
+        assert_eq!(state("nodeDelay"), "ok");
+        assert_eq!(state("tun"), "failed");
+        assert_eq!(state("apps"), "warning");
+        assert_eq!(
+            report
+                .checks
+                .iter()
+                .find(|c| c.id == "nodeDelay")
+                .unwrap()
+                .latency_ms,
+            Some(37)
+        );
+        if cfg!(windows) {
+            assert_eq!(state("sharing"), "warning");
+        }
+        let serialized = serde_json::to_string(&report).unwrap();
+        for private in [
+            "private-secret",
+            "private-node",
+            "private.example",
+            "private-password",
+            "10.0.0.1",
+        ] {
+            assert!(!serialized.contains(private));
+        }
+        assert_eq!(v.shared().store.mode, VpnMode::Apps);
+        assert!(v.shared().run.is_some());
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn diagnosis_of_stopped_engine_skips_network_probes() {
+        let v = vpn(&tmp("diagnose-off"));
+        let report = v.diagnose().await.unwrap();
+        assert_eq!(report.checks.len(), 8);
+        for id in ["engine", "controller", "dns", "nodeDelay", "tun"] {
+            assert_eq!(
+                report.checks.iter().find(|c| c.id == id).unwrap().state,
+                "skipped"
+            );
+        }
+        assert!(v.shared().run.is_none());
     }
 
     #[tokio::test]
