@@ -1,7 +1,7 @@
 import { create } from "zustand";
 
 import type { TaskEvent, TaskSummary } from "../bindings";
-import { type TaskView, applyTaskEvent, mergeSummary } from "../lib/tasks";
+import { type TaskView, applyTaskEvent, mergeSummary, isTaskActive, isTaskTerminal } from "../lib/tasks";
 
 interface TaskState {
   tasks: Record<string, TaskView>;
@@ -58,7 +58,7 @@ export const useTaskStore = create<TaskState>()((set) => ({
   dismissFinished: () =>
     set((s) => {
       const dismissed = { ...s.dismissed };
-      for (const id of s.order) if (s.tasks[id]?.status !== "running") dismissed[id] = true;
+      for (const id of s.order) if (s.tasks[id] && isTaskTerminal(s.tasks[id].status)) dismissed[id] = true;
       return { dismissed };
     }),
   reset: () => set(initial),
@@ -81,6 +81,6 @@ export function selectVisibleTasks(s: Pick<TaskState, "tasks" | "order" | "dismi
 
 export function selectRunningCount(s: Pick<TaskState, "tasks">): number {
   let n = 0;
-  for (const t of Object.values(s.tasks)) if (t.status === "running") n += 1;
+  for (const t of Object.values(s.tasks)) if (isTaskActive(t)) n += 1;
   return n;
 }

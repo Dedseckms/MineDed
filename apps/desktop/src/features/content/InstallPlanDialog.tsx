@@ -1,3 +1,4 @@
+import { isTaskActive } from "../../lib/tasks";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -68,7 +69,7 @@ export function InstallPlanDialog({
   const warning = plan && request ? shaderWarning(plan, installed, instance.loader.kind, request.shaders) : "none";
   const shaderLoader = shaderLoaderFor(instance.loader.kind);
   const picked = new Set(request?.picks.map((p) => p.projectId) ?? []);
-  const running = task?.status === "running" || install.isPending;
+  const running = isTaskActive(task) || install.isPending;
   const done = task?.status === "succeeded";
 
   return (

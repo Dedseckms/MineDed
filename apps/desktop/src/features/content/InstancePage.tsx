@@ -1,3 +1,4 @@
+import { isTaskActive } from "../../lib/tasks";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -89,7 +90,7 @@ function UpdateAll({ instance, items }: { instance: Instance; items: InstalledCo
         <Button
           size="sm"
           variant="primary"
-          disabled={count === 0 || task?.status === "running"}
+          disabled={count === 0 || isTaskActive(task)}
           loading={update.isPending}
           onClick={() => update.mutate(null, { onSuccess: setTaskId })}
         >

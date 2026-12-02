@@ -1,3 +1,4 @@
+import { isTaskActive } from "../../lib/tasks";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -73,7 +74,7 @@ export function ReceivePack({ pack, offline }: { pack: Pack; offline: boolean })
     onSuccess: () => download.mutate(undefined),
     onError: () => setPassword(""),
   });
-  const busy = join.isPending || download.isPending || task?.status === "running";
+  const busy = join.isPending || download.isPending || isTaskActive(task);
   const close = () => { setPassword(""); setOpen(false); };
   return <>
     <p className="text-xs text-muted">{t(offline ? "social.senderOffline" : pack.code ? "social.packHostOnline" : "social.packUnavailable")}</p>

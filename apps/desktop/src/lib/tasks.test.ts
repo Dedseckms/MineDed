@@ -1,7 +1,20 @@
 import { describe, expect, it } from "vitest";
 
 import type { TaskEvent, TaskSummary } from "../bindings";
-import { TASK_LOG_LIMIT, applyTaskEvent, formatSpeed, mergeSummary, progressFraction, taskFraction } from "./tasks";
+import { TASK_LOG_LIMIT, applyTaskEvent, formatSpeed, isTaskActive, isTaskTerminal, mergeSummary, progressFraction, taskFraction } from "./tasks";
+
+describe("Task lifecycle predicates", () => {
+  it("keeps running work active and only treats completed outcomes as terminal", () => {
+    expect(isTaskActive(undefined)).toBe(false);
+    expect(isTaskActive(null)).toBe(false);
+    expect(isTaskActive({ status: "running" })).toBe(true);
+    expect(isTaskTerminal("running")).toBe(false);
+    for (const status of ["succeeded", "failed", "cancelled"] as const) {
+      expect(isTaskTerminal(status)).toBe(true);
+      expect(isTaskActive({ status })).toBe(false);
+    }
+  });
+});
 
 const run = (events: TaskEvent[]) => events.reduce(applyTaskEvent, undefined as ReturnType<typeof applyTaskEvent> | undefined);
 

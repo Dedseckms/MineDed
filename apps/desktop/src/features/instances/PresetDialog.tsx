@@ -1,3 +1,4 @@
+import { isTaskActive } from "../../lib/tasks";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -29,7 +30,7 @@ export function PresetDialog({ instance, onClose }: { instance: Instance | null;
     resetApply();
   }, [open, resetApply]); // Only on open: later preset changes come from our own apply.
 
-  const running = apply.isPending || task?.status === "running";
+  const running = apply.isPending || isTaskActive(task);
   const done = task?.status === "succeeded";
 
   return (

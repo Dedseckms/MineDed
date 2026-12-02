@@ -1,3 +1,4 @@
+import { isTaskActive } from "../../lib/tasks";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -112,7 +113,7 @@ function SubscriptionSection({ state }: { state: VpnState | undefined }) {
     invalidate: [qk.vpnState, qk.vpnNodes],
   });
   const task = useTaskView(refresh.data);
-  const refreshing = refresh.isPending || task?.status === "running";
+  const refreshing = refresh.isPending || isTaskActive(task);
 
   const parsed = parseSubscriptionUrls(text);
   const urlError = parsed.ok ? null : parsed.error;

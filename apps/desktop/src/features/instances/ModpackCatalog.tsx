@@ -1,3 +1,4 @@
+import { isTaskActive } from "../../lib/tasks";
 import { SEARCH_SOURCES, type SearchSource } from "../../lib/content";
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -114,7 +115,7 @@ export function ModpackCatalog() {
   );
   const installer = useInstallModpack(onInstalled);
   const task = useTaskView(installer.data);
-  const installingId = installer.isPending || task?.status === "running" ? installer.variables?.projectId : undefined;
+  const installingId = installer.isPending || isTaskActive(task) ? installer.variables?.projectId : undefined;
   const ofOpen =
     open !== null && installer.variables?.projectId === open.projectId && installer.variables.source === open.source;
 
