@@ -56,11 +56,12 @@ async function cardUrl(version) {
   }
 }
 
-async function send(vars, text, photo) {
-  const method = photo ? "sendPhoto" : "sendMessage";
-  const payload = photo
-    ? { chat_id: vars.TELEGRAM_CHAT_ID, photo, caption: text, parse_mode: "HTML" }
-    : { chat_id: vars.TELEGRAM_CHAT_ID, text, parse_mode: "HTML", disable_web_page_preview: true };
+// Telegram photo captions are capped at 1024 characters; longer text goes
+// as a second message right below the card so nothing is dropped.
+const CAPTION_LIMIT = 1024;
+
+async function post(vars, payload) {
+  const method = "photo" in payload ? "sendPhoto" : "sendMessage";
   const res = await fetch(`https://api.telegram.org/bot${vars.TELEGRAM_BOT_TOKEN}/${method}`, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -68,6 +69,29 @@ async function send(vars, text, photo) {
   });
   const json = await res.json();
   if (!json.ok) throw new Error(`telegram: ${json.description}`);
+}
+
+/** Splits the text so the card carries as much of it as the caption allows. */
+function splitCaption(text) {
+  if (text.length <= CAPTION_LIMIT) return { caption: text, rest: null };
+  // Prefer a paragraph break close to the limit, then fall back to any newline,
+  // and only then to a hard cut, so the split never lands inside an entity tag.
+  const head = text.slice(0, CAPTION_LIMIT);
+  let cut = head.lastIndexOf("\n\n");
+  if (cut < CAPTION_LIMIT * 0.5) cut = head.lastIndexOf("\n");
+  if (cut < CAPTION_LIMIT * 0.5) cut = CAPTION_LIMIT;
+  return { caption: text.slice(0, cut).trimEnd(), rest: text.slice(cut).trimStart() };
+}
+
+async function send(vars, text, photo) {
+  const base = { chat_id: vars.TELEGRAM_CHAT_ID, parse_mode: "HTML" };
+  if (!photo) {
+    await post(vars, { ...base, text, disable_web_page_preview: true });
+    return;
+  }
+  const { caption, rest } = splitCaption(text);
+  await post(vars, { ...base, photo, caption });
+  if (rest) await post(vars, { ...base, text: rest, disable_web_page_preview: true });
 }
 
 const [arg = "", flag] = process.argv.slice(2);
