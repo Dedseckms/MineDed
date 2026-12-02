@@ -53,6 +53,34 @@ pub struct ContentServices {
     pub(crate) inner: Arc<Inner>,
 }
 
+/// Creates an assembly restore point before installing any files. The caller must
+/// hold exclusive data admission and ensure the instance is stopped. Blocking
+/// backup work is awaited to completion, including cancellation cleanup.
+pub async fn install_with_backup(
+    paths: Paths,
+    service: &dyn ContentService,
+    instance: InstanceId,
+    plan: ResolvePlan,
+    sink: Arc<dyn ProgressSink>,
+) -> AppResult<()> {
+    sink.checkpoint().await?;
+    if !plan.install.is_empty() {
+        let backup_sink = sink.clone();
+        tokio::task::spawn_blocking(move || {
+            lc_core::maintenance::backup_create(
+                &paths,
+                instance,
+                lc_types::maintenance::BackupScope::Assembly,
+                &*backup_sink,
+            )
+        })
+        .await
+        .map_err(|e| AppError::internal(format!("backup task failed: {e}")))??;
+    }
+    sink.checkpoint().await?;
+    service.install(instance, plan, &*sink).await
+}
+
 /// A file found in one of the content folders.
 #[derive(Debug, Clone)]
 pub(crate) struct DiskFile {

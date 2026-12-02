@@ -25,5 +25,5 @@ mod util;
 pub use contract::{ContentService, ContentSource, PackIo, PresetService};
 pub use curseforge::CurseForgeSource;
 pub use modrinth::ModrinthSource;
-pub use service::ContentServices;
+pub use service::{install_with_backup, ContentServices};
 pub use stub::StubContent;

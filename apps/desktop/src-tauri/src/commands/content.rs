@@ -88,21 +88,7 @@ pub async fn content_install(
                     "resolve content conflicts before installing",
                 ));
             }
-            if !plan.install.is_empty() {
-                let backup_sink = sink.clone();
-                tokio::task::spawn_blocking(move || {
-                    lc_core::maintenance::backup_create(
-                        &paths,
-                        instance,
-                        lc_types::maintenance::BackupScope::Assembly,
-                        &*backup_sink,
-                    )
-                })
-                .await
-                .map_err(|e| lc_types::AppError::internal(format!("backup task failed: {e}")))??;
-            }
-            sink.checkpoint().await?;
-            svc.install(instance, plan, &*sink).await
+            lc_content::install_with_backup(paths, &*svc, instance, plan, sink).await
         },
     ))
 }

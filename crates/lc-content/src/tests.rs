@@ -1805,3 +1805,46 @@ async fn pinned_update_preview_and_direct_install_refuse_changes_until_unpinned(
     assert!(game.join("mods/new.jar").exists());
     assert_eq!(std::fs::read(world).unwrap(), b"world survives");
 }
+
+#[tokio::test]
+async fn automatic_backup_failure_prevents_install_and_preserves_world() {
+    let e = env();
+    let id = e.add_instance("1.21.1", LoaderKind::Fabric);
+    e.project("backup", "backup", "mod");
+    let version = e.mr_version("backup", "backup1", "new.jar", &["fabric"], &[]);
+    e.versions("backup", "backup", &[version]);
+    let plan = e.svc.resolve(id, vec![mr_pick("backup")]).await.unwrap();
+    let game = e.inst.game_dir(id);
+    std::fs::create_dir_all(game.join("saves/world")).unwrap();
+    let world = game.join("saves/world/level.dat");
+    std::fs::write(&world, b"keep world").unwrap();
+    let paths = e.inst.paths.clone();
+    std::fs::write(paths.backups(), b"blocked backup destination").unwrap();
+    assert!(crate::install_with_backup(
+        paths.clone(),
+        &e.svc,
+        id,
+        plan.clone(),
+        Arc::new(NullSink::default())
+    )
+    .await
+    .is_err());
+    assert!(!game.join("mods/new.jar").exists());
+    assert_eq!(std::fs::read(&world).unwrap(), b"keep world");
+    std::fs::remove_file(paths.backups()).unwrap();
+    crate::install_with_backup(
+        paths.clone(),
+        &e.svc,
+        id,
+        plan,
+        Arc::new(NullSink::default()),
+    )
+    .await
+    .unwrap();
+    assert!(game.join("mods/new.jar").exists());
+    assert_eq!(std::fs::read(world).unwrap(), b"keep world");
+    assert_eq!(
+        lc_core::maintenance::backup_list(&paths, id).unwrap().len(),
+        1
+    );
+}
