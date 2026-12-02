@@ -366,6 +366,13 @@ export function createMockBackend(opts: MockOptions = {}): Partial<Commands> {
       return ok(`${root}\\instances\\${slug(inst.name)}`);
     },
 
+    instanceOpenDir: async (id, kind) => {
+      await wait();
+      if (!findInstance(id)) return notFound(`instance ${id}`);
+      if (kind === "modpack") return fail(appError("invalidInput", "modpacks are imported as instances"));
+      return ok(null);
+    },
+
     instanceState: async (id) => {
       await wait();
       return ok(runStates.get(id) ?? "stopped");

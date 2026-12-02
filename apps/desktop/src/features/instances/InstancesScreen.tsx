@@ -1,8 +1,10 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useShallow } from "zustand/react/shallow";
+import { useMutation } from "@tanstack/react-query";
 
 import type { Instance } from "../../bindings";
+import { api, unwrap } from "../../api/client";
 import { useDeleteInstance, useGameDir, useInstances } from "../../api/queries";
 import { Button } from "../../components/ui/Button";
 import { Card, CardList } from "../../components/ui/Card";
@@ -67,6 +69,9 @@ function InstanceCard({
   const showInstance = useNavStore((s) => s.showInstance);
   const state = useGameStore((s) => s.runs[instance.id]?.state);
   const [showDir, setShowDir] = useState(false);
+  const openFolder = useMutation({
+    mutationFn: async () => unwrap(await api.instanceOpenDir(instance.id, null)),
+  });
   const hours = Math.floor(instance.playtimeSec / 3600);
 
   return (
@@ -74,7 +79,11 @@ function InstanceCard({
       <div className="flex items-start justify-between gap-4">
         <div className="min-w-0">
           <h3 className="truncate font-semibold">
-            <button type="button" className="cursor-pointer truncate hover:underline" onClick={() => showInstance(instance.id)}>
+            <button
+              type="button"
+              className="cursor-pointer truncate hover:underline"
+              onClick={() => showInstance(instance.id)}
+            >
               {instance.name}
             </button>
           </h3>
@@ -118,10 +127,13 @@ function InstanceCard({
           size="sm"
           variant="ghost"
           icon={<Icon name="folder" />}
-          aria-expanded={showDir}
-          onClick={() => setShowDir((v) => !v)}
+          loading={openFolder.isPending}
+          onClick={() => openFolder.mutate()}
         >
           {t("instances.folder")}
+        </Button>
+        <Button size="sm" variant="ghost" aria-expanded={showDir} onClick={() => setShowDir((v) => !v)}>
+          {t("instances.showPath")}
         </Button>
         <Button
           size="sm"
@@ -134,6 +146,7 @@ function InstanceCard({
           {t("common.delete")}
         </Button>
       </div>
+      {openFolder.error ? <ErrorMessage error={openFolder.error} className="mt-3" /> : null}
       {showDir ? <GameDirRow id={instance.id} /> : null}
     </Card>
   );
@@ -185,7 +198,10 @@ function InstanceLibrary() {
         onChange={setTab}
         ariaLabel={t("instances.tabs.label")}
         idPrefix="library-tab"
-        tabs={LIBRARY_TABS.map((v) => ({ value: v, label: t(`instances.tabs.${v}`) }))}
+        tabs={LIBRARY_TABS.map((v) => ({
+          value: v,
+          label: t(`instances.tabs.${v}`),
+        }))}
       />
 
       {pending.map((task) => (
