@@ -135,6 +135,7 @@ fn sanitize(text: &str, paths: &Paths) -> String {
     let sensitive = [
         "token",
         "authorization",
+        "bearer",
         "password",
         "passwd",
         "secret",

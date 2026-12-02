@@ -36,6 +36,17 @@ fn disposable(category: &str, relative: &Path) -> bool {
         return false;
     }
     let lower = relative.to_string_lossy().to_lowercase();
+    let name = relative
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_lowercase();
+    if matches!(
+        name.as_str(),
+        "latest.log" | "current.log" | "debug.log" | "mineup.log"
+    ) {
+        return false;
+    }
     if relative
         .components()
         .any(|c| c.as_os_str().to_string_lossy().starts_with('.'))
@@ -56,7 +67,8 @@ fn disposable(category: &str, relative: &Path) -> bool {
         return false;
     }
     if category == "logs" {
-        return [".log", ".txt", ".gz"].iter().any(|s| lower.ends_with(s));
+        return name.contains(".log.")
+            || [".log", ".txt", ".gz"].iter().any(|s| lower.ends_with(s));
     }
     true
 }
@@ -221,6 +233,25 @@ mod tests {
     use super::*;
     use lc_runtime::NullSink;
     use std::fs::{File, FileTimes};
+
+    #[test]
+    fn current_log_names_and_download_parts_are_never_disposable() {
+        for path in [
+            "logs/latest.log",
+            "logs/current.log",
+            "logs/debug.log",
+            "logs/mineup.log",
+            "cache/archive.part",
+        ] {
+            let category = if path.starts_with("logs/") {
+                "logs"
+            } else {
+                "cache"
+            };
+            assert!(!disposable(category, Path::new(path)), "{path}");
+        }
+        assert!(disposable("logs", Path::new("logs/mineup.log.2026-10-01")));
+    }
 
     fn old(path: &Path, text: &[u8]) {
         fs::create_dir_all(path.parent().unwrap()).unwrap();

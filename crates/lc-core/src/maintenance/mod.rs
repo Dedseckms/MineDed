@@ -37,7 +37,11 @@ fn safe(path: &Path) -> AppResult<()> {
             Ok(meta) if linked(&meta) => return Err(invalid("linked maintenance path")),
             Ok(_) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(e.into()),
+            Err(e) => {
+                return Err(
+                    AppError::from(e).detail("checkedAncestor", ancestor.display().to_string())
+                )
+            }
         }
     }
     Ok(())

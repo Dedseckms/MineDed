@@ -14,6 +14,49 @@ const MAX_ENTRIES: usize = 200_000;
 const MAX_BYTES: u64 = 100 * 1024 * 1024 * 1024;
 const MANIFEST_LIMIT: u64 = 64 * 1024 * 1024;
 
+fn verify_written(
+    path: &Path,
+    expected_bytes: u64,
+    expected_hash: &str,
+    sink: &dyn ProgressSink,
+) -> AppResult<()> {
+    safe(path)?;
+    let meta = fs::symlink_metadata(path)?;
+    if !meta.is_file() || meta.len() != expected_bytes {
+        return Err(AppError::new(
+            ErrorCode::HashMismatch,
+            "backup copy read-back size mismatch",
+        ));
+    }
+    let mut file = File::open(path)?;
+    let mut hash = Sha1::new();
+    let mut count = 0u64;
+    let mut buf = [0u8; 128 * 1024];
+    loop {
+        sink.check_cancelled()?;
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        count += n as u64;
+        if count > expected_bytes {
+            return Err(AppError::new(
+                ErrorCode::HashMismatch,
+                "backup copy changed during verification",
+            ));
+        }
+        hash.update(&buf[..n]);
+    }
+    safe(path)?;
+    if count != expected_bytes || hex::encode(hash.finalize()) != expected_hash {
+        return Err(AppError::new(
+            ErrorCode::HashMismatch,
+            "backup copy read-back checksum mismatch",
+        ));
+    }
+    Ok(())
+}
+
 #[derive(Serialize, Deserialize, PartialEq, Eq, Debug)]
 struct Entry {
     path: PathBuf,
@@ -38,6 +81,7 @@ fn roots(scope: BackupScope) -> &'static [&'static str] {
             "minecraft/resourcepacks",
             "minecraft/shaderpacks",
             "content-index.json",
+            "content-pins.json",
         ],
         BackupScope::Worlds => &["minecraft/saves"],
     }
@@ -125,11 +169,13 @@ fn copy_tree(
         {
             return Err(invalid("source changed during backup"));
         }
+        let checksum = hex::encode(hash.finalize());
+        verify_written(target, count, &checksum, sink)?;
         entries.push(Entry {
             path: rel.into(),
             directory: false,
             bytes: count,
-            sha1: hex::encode(hash.finalize()),
+            sha1: checksum,
         });
         sink.progress(*bytes, None, "stages.backup");
     } else {
@@ -261,8 +307,10 @@ pub fn backup_create(
             .open(stage.join("manifest.json"))?;
         file.write_all(&data)?;
         file.sync_all()?;
+        drop(file);
         safe(&stage)?;
-        fs::rename(&stage, &dest)?;
+        fs::rename(&stage, &dest)
+            .map_err(|e| AppError::from(e).detail("operation", "publishBackup"))?;
         Ok(info)
     })();
     if result.is_err() {
@@ -505,6 +553,61 @@ mod tests {
     }
 
     #[test]
+    fn forged_manifest_cannot_cross_scope_or_restore_paths() {
+        let (_temp, paths, id) = setup();
+        put(&paths, id, "minecraft/mods/one.jar", b"old");
+        put(
+            &paths,
+            id,
+            "minecraft/saves/world/level.dat",
+            b"private-world",
+        );
+        let sink = NullSink::default();
+        let info = backup_create(&paths, id, BackupScope::Assembly, &sink).unwrap();
+        let dir = backup_dir(&paths, id, &info.id).unwrap();
+        let original = fs::read(dir.join("manifest.json")).unwrap();
+        for forged in [
+            "../escape",
+            "minecraft/saves/world/level.dat",
+            "/etc/passwd",
+        ] {
+            let mut manifest: Manifest = serde_json::from_slice(&original).unwrap();
+            manifest.entries[0].path = forged.into();
+            fs::write(
+                dir.join("manifest.json"),
+                serde_json::to_vec(&manifest).unwrap(),
+            )
+            .unwrap();
+            assert!(
+                backup_restore(&paths, id, &info.id, &sink).is_err(),
+                "{forged}"
+            );
+            assert_eq!(
+                fs::read(paths.instance(id).join("minecraft/mods/one.jar")).unwrap(),
+                b"old"
+            );
+            assert_eq!(
+                fs::read(paths.instance(id).join("minecraft/saves/world/level.dat")).unwrap(),
+                b"private-world"
+            );
+        }
+    }
+
+    #[test]
+    fn read_back_verification_detects_corrupt_target() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("copy");
+        fs::write(&path, b"corrupt").unwrap();
+        let checksum = hex::encode(Sha1::digest(b"correct"));
+        assert_eq!(
+            verify_written(&path, 7, &checksum, &NullSink::default())
+                .unwrap_err()
+                .code,
+            ErrorCode::HashMismatch
+        );
+    }
+
+    #[test]
     fn worlds_scope_never_replaces_assembly() {
         let (_temp, paths, id) = setup();
         put(&paths, id, "minecraft/saves/world/level.dat", b"snapshot");
@@ -555,13 +658,42 @@ mod tests {
         let link = paths.instance(id).join("minecraft/config");
         let status = std::process::Command::new("cmd")
             .args(["/C", "mklink", "/J"])
-            .arg(&link)
-            .arg(outside.path())
+            .arg(link.to_string_lossy().replace('/', "\\"))
+            .arg(outside.path().to_string_lossy().replace('/', "\\"))
             .status()
             .unwrap();
         assert!(status.success());
         assert!(backup_create(&paths, id, BackupScope::Assembly, &NullSink::default()).is_err());
         assert_eq!(fs::read(outside.path().join("secret")).unwrap(), b"secret");
         fs::remove_dir(link).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn junction_snapshot_is_rejected_without_touching_originals() {
+        let (_temp, paths, id) = setup();
+        put(&paths, id, "minecraft/mods/one.jar", b"original");
+        let sink = NullSink::default();
+        let info = backup_create(&paths, id, BackupScope::Assembly, &sink).unwrap();
+        let snapshot = backup_dir(&paths, id, &info.id)
+            .unwrap()
+            .join("data/minecraft/mods");
+        fs::remove_dir_all(&snapshot).unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        fs::write(outside.path().join("secret"), b"secret").unwrap();
+        let status = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(snapshot.to_string_lossy().replace('/', "\\"))
+            .arg(outside.path().to_string_lossy().replace('/', "\\"))
+            .status()
+            .unwrap();
+        assert!(status.success());
+        assert!(backup_restore(&paths, id, &info.id, &sink).is_err());
+        assert_eq!(
+            fs::read(paths.instance(id).join("minecraft/mods/one.jar")).unwrap(),
+            b"original"
+        );
+        assert_eq!(fs::read(outside.path().join("secret")).unwrap(), b"secret");
+        fs::remove_dir(snapshot).unwrap();
     }
 }
