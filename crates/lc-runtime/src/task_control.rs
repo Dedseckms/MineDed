@@ -21,11 +21,14 @@ struct State {
     finished: bool,
 }
 
+/// Called with every control update; must ignore older revisions.
+pub type ControlObserver = Arc<dyn Fn(ControlSnapshot) + Send + Sync>;
+
 struct Inner {
     state: Mutex<State>,
     cancel: CancelToken,
     wake: Notify,
-    observer: Mutex<Option<Arc<dyn Fn(ControlSnapshot) + Send + Sync>>>,
+    observer: Mutex<Option<ControlObserver>>,
 }
 
 /// Cooperative task control. Paused is acknowledged only at an async safe point.
@@ -37,7 +40,7 @@ impl TaskControl {
         cancel: CancelToken,
         can_pause: bool,
         can_cancel: bool,
-        observer: Arc<dyn Fn(ControlSnapshot) + Send + Sync>,
+        observer: ControlObserver,
     ) -> Self {
         Self(Arc::new(Inner {
             state: Mutex::new(State {
