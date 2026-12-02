@@ -8,7 +8,7 @@ use lc_runtime::{Paths, ProgressSink};
 use lc_types::maintenance::{StorageCategory, StorageReport};
 use lc_types::{AppError, AppResult, ErrorCode};
 
-use super::{exists, invalid, linked, safe};
+use super::{invalid, linked, safe};
 
 const AGE: Duration = Duration::from_secs(2 * 24 * 60 * 60);
 const TTL: Duration = Duration::from_secs(60 * 60);
@@ -81,20 +81,21 @@ fn walk(
     files: &mut Vec<Candidate>,
     count: &mut usize,
 ) -> AppResult<()> {
-    if !exists(dir)? {
-        return Ok(());
-    }
     let mut pending = vec![dir.to_path_buf()];
     while let Some(path) = pending.pop() {
         *count += 1;
         if *count > LIMIT {
             return Err(invalid("storage scan entry limit exceeded"));
         }
-        safe(&path)?;
-        let meta = fs::symlink_metadata(&path)?;
+        let meta = match fs::symlink_metadata(&path) {
+            Ok(meta) => meta,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error.into()),
+        };
         if linked(&meta) {
             continue;
         }
+        safe(&path)?;
         if meta.is_dir() {
             for entry in fs::read_dir(path)? {
                 pending.push(entry?.path());
@@ -334,5 +335,86 @@ mod tests {
         )
         .is_err());
         assert!(paths.cache().join("old.bin").exists());
+    }
+
+    #[test]
+    fn scan_skips_linked_trees_and_cleans_only_unrelated_managed_files() {
+        let temp = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let paths = Paths::new(temp.path());
+        old(&outside.path().join("external.bin"), b"external-must-stay");
+        old(&paths.cache().join("old.bin"), b"old");
+        old(&paths.logs().join("old.log"), b"log");
+        for relative in [
+            "instances/linked-config",
+            "assets/linked-assets",
+            "cache/linked-cache",
+            "libraries",
+        ] {
+            let link = temp.path().join(relative);
+            fs::create_dir_all(link.parent().unwrap()).unwrap();
+            #[cfg(windows)]
+            {
+                let result = std::process::Command::new("cmd")
+                    .args(["/C", "mklink", "/J"])
+                    .arg(link.to_string_lossy().replace('/', "\\"))
+                    .arg(outside.path().to_string_lossy().replace('/', "\\"))
+                    .output()
+                    .unwrap();
+                assert!(
+                    result.status.success(),
+                    "{}",
+                    String::from_utf8_lossy(&result.stderr)
+                );
+            }
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(outside.path(), &link).unwrap();
+        }
+        let report = storage_scan(&paths).unwrap();
+        assert_eq!(
+            report
+                .categories
+                .iter()
+                .map(|category| category.files)
+                .sum::<u64>(),
+            2
+        );
+        assert!(report
+            .categories
+            .iter()
+            .filter(|category| category.cleanable)
+            .all(|category| category.id == "cache" || category.id == "logs"));
+        assert_eq!(
+            report
+                .categories
+                .iter()
+                .filter(|category| category.cleanable)
+                .count(),
+            2
+        );
+        storage_clean(
+            &paths,
+            &report.scan_id,
+            &["cache".into(), "logs".into()],
+            &NullSink::default(),
+        )
+        .unwrap();
+        assert!(!paths.cache().join("old.bin").exists());
+        assert!(!paths.logs().join("old.log").exists());
+        assert_eq!(
+            fs::read(outside.path().join("external.bin")).unwrap(),
+            b"external-must-stay"
+        );
+        for relative in [
+            "instances/linked-config",
+            "assets/linked-assets",
+            "cache/linked-cache",
+            "libraries",
+        ] {
+            #[cfg(windows)]
+            fs::remove_dir(temp.path().join(relative)).unwrap();
+            #[cfg(unix)]
+            fs::remove_file(temp.path().join(relative)).unwrap();
+        }
     }
 }
