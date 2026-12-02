@@ -119,13 +119,23 @@ async fn install(app: AppHandle, sink: Arc<crate::tasks::ChannelSink>) -> AppRes
             return Err(AppError::new(ErrorCode::Cancelled, "cancelled by user"));
         }
     };
-    sink.check_cancelled()?;
+    begin_install(sink.as_ref())?;
 
     sink.progress(0, None, "install");
     // Windows: launches the installer (passive mode) and exits the app; the
     // installer relaunches it. Linux (AppImage/deb): files are replaced in place.
     update.install(bytes).map_err(|e| map_err(e, "install"))?;
     app.restart();
+}
+
+// Serialize the final cancellation check with disabling controls before handing
+// the package to the installer, which cannot be stopped safely.
+fn begin_install(sink: &dyn ProgressSink) -> AppResult<()> {
+    sink.check_cancelled()?;
+    if let Some(control) = sink.task_control() {
+        control.begin_irreversible()?;
+    }
+    Ok(())
 }
 
 /// Returns `Ok(None)` when up to date. All endpoints failing is a `Network` error.
@@ -190,6 +200,52 @@ fn info_from_parts(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct InstallSink {
+        cancel: lc_runtime::CancelToken,
+        control: lc_runtime::TaskControl,
+    }
+
+    impl InstallSink {
+        fn new() -> Self {
+            let cancel = lc_runtime::CancelToken::new();
+            let control =
+                lc_runtime::TaskControl::new(cancel.clone(), false, true, Arc::new(|_| {}));
+            Self { cancel, control }
+        }
+    }
+
+    impl ProgressSink for InstallSink {
+        fn task_id(&self) -> TaskId {
+            TaskId::default()
+        }
+
+        fn emit(&self, _: TaskEvent) {}
+
+        fn cancel_token(&self) -> &lc_runtime::CancelToken {
+            &self.cancel
+        }
+
+        fn task_control(&self) -> Option<lc_runtime::TaskControl> {
+            Some(self.control.clone())
+        }
+    }
+
+    #[test]
+    fn installer_boundary_disables_cancellation() {
+        let sink = InstallSink::new();
+        begin_install(&sink).unwrap();
+        assert_eq!(sink.control.cancel().unwrap_err().code, ErrorCode::Conflict);
+        assert_eq!(sink.control.pause().unwrap_err().code, ErrorCode::Conflict);
+        assert!(!sink.cancel.is_cancelled());
+    }
+
+    #[test]
+    fn cancellation_before_installer_boundary_aborts_install() {
+        let sink = InstallSink::new();
+        sink.control.cancel().unwrap();
+        assert_eq!(begin_install(&sink).unwrap_err().code, ErrorCode::Cancelled);
+    }
 
     #[test]
     fn info_takes_date_from_manifest() {
