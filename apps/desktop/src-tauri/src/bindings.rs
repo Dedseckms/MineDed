@@ -32,6 +32,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             instances::instance_launch,
             instances::instance_kill,
             instances::instance_state,
+            instances::instance_signature,
             instances::instance_backups,
             instances::instance_backup_create,
             instances::instance_backup_restore,
@@ -44,6 +45,8 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             // mods
             loaders::loader_versions,
             content::content_search,
+            content::content_pins,
+            content::content_set_pinned,
             content::content_versions,
             content::content_resolve,
             content::content_install,

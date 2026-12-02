@@ -177,6 +177,24 @@ pub async fn instance_state(state: State<'_, AppState>, id: InstanceId) -> AppRe
     Ok(state.launcher.state(id))
 }
 
+/// Uses the same local mod hashing as room admission; never reads files in the WebView.
+#[tauri::command]
+#[specta::specta]
+pub async fn instance_signature(
+    state: State<'_, AppState>,
+    id: InstanceId,
+) -> AppResult<lc_types::room::InstanceSig> {
+    let _access = state.tasks.data_access().await;
+    let instance = state.instances.get(id).await?;
+    let mods_hash = lc_p2p::mods_hash(&state.instances.game_dir(id).join("mods")).await?;
+    Ok(lc_types::room::InstanceSig {
+        mc: instance.mc,
+        loader: instance.loader.kind,
+        loader_version: instance.loader.version,
+        mods_hash,
+    })
+}
+
 /// Refuses maintenance while another task or any game may modify managed files.
 pub(crate) async fn maintenance_idle(state: &AppState) -> AppResult<()> {
     if state.tasks.list().iter().any(|task| {

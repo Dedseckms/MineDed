@@ -231,7 +231,7 @@ where
         kind,
         TaskKind::Launch | TaskKind::AppUpdate | TaskKind::AccountLogin | TaskKind::ChatTransfer
     );
-    let can_cancel = !matches!(kind, TaskKind::AppUpdate);
+    let can_cancel = true;
     let control_app = app.clone();
     let control_registry = registry.clone();
     let control = TaskControl::new(
